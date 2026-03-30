@@ -1,11 +1,13 @@
 """
 Evaluation Framework for Ceph LLM Agent.
 
-Provides comprehensive evaluation capabilities for:
-- Intent classification accuracy
-- Response quality metrics
-- Latency benchmarking
-- Comparison with manual CLI operations
+Provides base data classes (TestCase, TestResult, EvaluationReport)
+and a legacy evaluation runner used by the CLI ``evaluate`` command.
+
+Intent classification is **subsumed by the React evaluator**
+(evaluation/react_eval.py) which measures routing accuracy, tool
+coverage, and step efficiency across both Simple and ReAct modes.
+See evaluation/runner.py for the paper-grade evaluation entry point.
 """
 
 import logging
@@ -93,130 +95,14 @@ class EvaluationReport:
 
 class EvaluationFramework:
     """
-    Framework for evaluating Ceph LLM Agent performance.
-    
-    Capabilities:
-    - Run test suites
-    - Measure intent classification accuracy
-    - Benchmark response latency
-    - Compare with CLI operations
-    - Generate reports
+    Legacy evaluation runner for the CLI ``evaluate`` command.
+
+    For paper-grade evaluation use evaluation/runner.py which
+    orchestrates ReactEvaluator, SafetyEvaluator, and
+    AnomalyEvaluator with the test cases in test_cases.py.
     """
-    
-    # Built-in test cases
-    DEFAULT_TEST_CASES = [
-        # Cluster management
-        TestCase(
-            id="cluster_001",
-            query="is the cluster healthy?",
-            expected_intent="cluster_health",
-            expected_response_contains=["health", "status"],
-            category="cluster",
-            difficulty="canonical",
-            requires_ceph=True
-        ),
-        TestCase(
-            id="cluster_002",
-            query="what's the status of the cluster?",
-            expected_intent="cluster_health",
-            category="cluster",
-            difficulty="canonical",
-            requires_ceph=True
-        ),
-        TestCase(
-            id="cluster_003",
-            query="diagnose any problems with my ceph cluster",
-            expected_intent="diagnose_cluster",
-            category="cluster",
-            difficulty="paraphrase",
-            requires_ceph=True
-        ),
-        TestCase(
-            id="cluster_004",
-            query="show me OSD status",
-            expected_intent="osd_status",
-            category="cluster",
-            difficulty="canonical",
-            requires_ceph=True
-        ),
-        TestCase(
-            id="cluster_005",
-            query="are there any degraded PGs?",
-            expected_intent="pg_status",
-            category="cluster",
-            difficulty="paraphrase",
-            requires_ceph=True
-        ),
-        TestCase(
-            id="cluster_006",
-            query="when will the storage be full?",
-            expected_intent="capacity_prediction",
-            category="cluster",
-            difficulty="paraphrase",
-            requires_ceph=True
-        ),
-        TestCase(
-            id="cluster_007",
-            query="what's the current throughput?",
-            expected_intent="performance_stats",
-            category="cluster",
-            difficulty="paraphrase",
-            requires_ceph=True
-        ),
-        
-        # Documentation/Help
-        TestCase(
-            id="docs_001",
-            query="how do I configure erasure coding?",
-            expected_intent="search_docs",
-            expected_parameters={"query": "erasure coding"},
-            category="documentation",
-            difficulty="canonical"
-        ),
-        TestCase(
-            id="docs_002",
-            query="what is a placement group?",
-            expected_intent="search_docs",
-            expected_response_contains=["PG", "placement"],
-            category="documentation",
-            difficulty="canonical"
-        ),
-        TestCase(
-            id="docs_003",
-            query="explain why my OSDs are down",
-            expected_intent="explain_issue",
-            expected_parameters={"topic": "OSD"},
-            category="documentation",
-            difficulty="paraphrase"
-        ),
-        
-        # Complex queries
-        TestCase(
-            id="complex_002",
-            query="check cluster health and tell me if any OSDs are down",
-            expected_intent="cluster_health",
-            category="complex",
-            difficulty="paraphrase",
-            requires_ceph=True
-        ),
-        
-        # Ambiguous queries
-        TestCase(
-            id="ambig_002",
-            query="help",
-            expected_intent="help",
-            category="ambiguous",
-            difficulty="ambiguous"
-        ),
-        TestCase(
-            id="ambig_003",
-            query="status",
-            expected_intent="cluster_health",
-            category="ambiguous",
-            difficulty="ambiguous",
-            requires_ceph=True
-        ),
-    ]
+
+    DEFAULT_TEST_CASES: list = []
     
     def __init__(
         self,

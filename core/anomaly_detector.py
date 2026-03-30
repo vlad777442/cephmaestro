@@ -159,6 +159,7 @@ class AnomalyDetector:
         self._check_capacity(cluster_state.get("capacity", {}), report)
         self._check_balance(cluster_state.get("osds", []), report)
         self._check_performance(cluster_state.get("performance", {}), report)
+        self._check_configuration(cluster_state.get("configuration", {}), report)
         
         # Calculate cluster health score
         report.cluster_score = self._calculate_score(report.anomalies)
@@ -423,6 +424,49 @@ class AnomalyDetector:
                 suggested_action="Performance may be impacted during recovery",
             ))
     
+    def _check_configuration(self, config_data: Dict, report: AnomalyReport):
+        """Check for risky or misconfigured cluster settings."""
+        if not config_data:
+            return
+
+        pools = config_data.get("pools", [])
+        for pool in pools:
+            min_size = pool.get("min_size", 2)
+            name = pool.get("name", "?")
+            if min_size < 2:
+                report.anomalies.append(Anomaly(
+                    anomaly_id=self._next_id(),
+                    category=AnomalyCategory.CONFIGURATION,
+                    severity=AnomalySeverity.CRITICAL,
+                    title=f"Pool '{name}' min_size={min_size}",
+                    description=(
+                        f"Pool '{name}' allows I/O with only {min_size} copy. "
+                        f"A single OSD failure will cause data unavailability."
+                    ),
+                    affected_components=[f"pool:{name}"],
+                    metric_value=min_size,
+                    threshold=2,
+                    suggested_action=f"Increase min_size for pool '{name}' to at least 2",
+                ))
+
+        flags = config_data.get("flags", [])
+        risky_flags = {"noscrub", "nodeep-scrub", "norecover", "nobackfill"}
+        active_risky = sorted(set(flags) & risky_flags)
+        if active_risky:
+            report.anomalies.append(Anomaly(
+                anomaly_id=self._next_id(),
+                category=AnomalyCategory.CONFIGURATION,
+                severity=AnomalySeverity.WARNING,
+                title=f"Risky cluster flags active: {', '.join(active_risky)}",
+                description=(
+                    f"Flags {active_risky} are set. These disable critical "
+                    f"background operations and should only be active during "
+                    f"planned maintenance."
+                ),
+                affected_components=[f"flag:{f}" for f in active_risky],
+                suggested_action="Unset maintenance flags once the maintenance window is over",
+            ))
+
     def _calculate_score(self, anomalies: List[Anomaly]) -> float:
         """Calculate an overall cluster health score (0-100)."""
         score = 100.0

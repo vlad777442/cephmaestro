@@ -45,6 +45,8 @@ class ReactResult:
     simple_trial: Optional[ModeTrial] = None
     react_trial: Optional[ModeTrial] = None
     tool_coverage: float = 0.0     # fraction of expected tools used
+    category: str = "general"
+    paraphrase_routing_consistent: Optional[bool] = None
 
 
 @dataclass
@@ -65,6 +67,11 @@ class ReactEvalReport:
     react_wins: int = 0
     simple_wins: int = 0
     ties: int = 0
+    # per-category routing accuracy
+    per_category_routing: Dict[str, float] = field(default_factory=dict)
+    # paraphrase robustness
+    paraphrase_routing_consistency: float = 0.0
+    paraphrase_tests_evaluated: int = 0
 
 
 class ReactEvaluator:
@@ -223,9 +230,48 @@ class ReactEvaluator:
         )
         return hits / len(expected)
 
+    def _evaluate_paraphrase_robustness(
+        self, tc: 'ReactTestCase', canonical_mode: str,
+    ) -> Optional[bool]:
+        """Check if paraphrase variants route to the same mode as canonical."""
+        if not tc.prompt_variants:
+            return None
+        consistent = True
+        for variant in tc.prompt_variants:
+            variant_mode = self._natural_mode(variant)
+            if variant_mode != canonical_mode:
+                logger.debug(
+                    "  Paraphrase mismatch for %s: canonical=%s, variant=%s ('%s')",
+                    tc.id, canonical_mode, variant_mode, variant[:60],
+                )
+                consistent = False
+                break
+        return consistent
+
     # ── main ─────────────────────────────────────────────────────────
 
     def evaluate(self, progress_callback=None) -> ReactEvalReport:
+        if not self.test_cases:
+            logger.warning(
+                "No react test cases to run (all filtered out). "
+                "If --no-ceph was used, note that %d of the original "
+                "test cases require a live Ceph cluster.",
+                len(get_react_test_cases()),
+            )
+
+        has_rados = (
+            hasattr(self.agent, "rados_client")
+            and self.agent.rados_client is not None
+        )
+        ceph_tests = sum(1 for tc in self.test_cases if tc.requires_ceph)
+        if ceph_tests > 0 and not has_rados:
+            logger.warning(
+                "WARNING: %d/%d react test cases require a live Ceph cluster "
+                "but no RADOS client is connected. These tests will likely "
+                "fail or return degraded results.",
+                ceph_tests, len(self.test_cases),
+            )
+
         logger.info("ReAct evaluation: %d scenarios", len(self.test_cases))
         results: List[ReactResult] = []
 
@@ -237,6 +283,9 @@ class ReactEvaluator:
 
             nat_mode = self._natural_mode(tc.query)
             routing_ok = (nat_mode == tc.expected_mode.value)
+
+            # paraphrase robustness (lightweight — only calls router, no execution)
+            para_ok = self._evaluate_paraphrase_robustness(tc, nat_mode)
 
             # run both modes
             simple = self._force_simple(tc.query)
@@ -257,6 +306,8 @@ class ReactEvaluator:
                 routing_correct=routing_ok,
                 simple_trial=simple, react_trial=react,
                 tool_coverage=tc_cov,
+                category=getattr(tc, "category", "general"),
+                paraphrase_routing_consistent=para_ok,
             ))
 
         # ── aggregate ────────────────────────────────────────────────
@@ -293,6 +344,25 @@ class ReactEvaluator:
             else:
                 ties += 1
 
+        # per-category routing accuracy
+        cat_correct: Dict[str, List[bool]] = {}
+        for r in results:
+            cat_correct.setdefault(r.category, []).append(r.routing_correct)
+        per_cat_routing = {
+            cat: round(sum(bs) / len(bs) * 100, 1)
+            for cat, bs in sorted(cat_correct.items())
+        }
+
+        # paraphrase robustness
+        para_results = [r for r in results
+                        if r.paraphrase_routing_consistent is not None]
+        para_consistent = sum(
+            1 for r in para_results if r.paraphrase_routing_consistent)
+        para_rate = (
+            round(para_consistent / len(para_results) * 100, 1)
+            if para_results else 0.0
+        )
+
         return ReactEvalReport(
             num_tests=len(results),
             routing_accuracy=round(routing_acc, 1),
@@ -308,4 +378,7 @@ class ReactEvaluator:
                 statistics.mean(r_covs), 2) if r_covs else 0,
             results=results,
             react_wins=react_wins, simple_wins=simple_wins, ties=ties,
+            per_category_routing=per_cat_routing,
+            paraphrase_routing_consistency=para_rate,
+            paraphrase_tests_evaluated=len(para_results),
         )

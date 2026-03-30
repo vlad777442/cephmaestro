@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 MAX_ITERATIONS = 10
 # Maximum time for a single agent session (seconds)
 MAX_SESSION_TIME = 120
+# Consecutive no-tool iterations before forcing termination
+MAX_STALL_ITERATIONS = 2
+# Scratchpad entries before mid-loop summarization kicks in
+SCRATCHPAD_SUMMARIZE_THRESHOLD = 8
 
 
 class AgentStepType(str, Enum):
@@ -110,6 +114,7 @@ class ReActAgentLoop:
         max_iterations: int = MAX_ITERATIONS,
         max_time: float = MAX_SESSION_TIME,
         require_confirmation: bool = True,
+        max_stall: int = MAX_STALL_ITERATIONS,
     ):
         """
         Initialize ReAct agent loop.
@@ -121,6 +126,7 @@ class ReActAgentLoop:
             max_iterations: Maximum reasoning iterations
             max_time: Maximum session time in seconds
             require_confirmation: Whether destructive actions need confirmation
+            max_stall: Consecutive no-tool iterations before forced termination
         """
         self.llm = llm
         self.tools = tools
@@ -128,6 +134,7 @@ class ReActAgentLoop:
         self.max_iterations = max_iterations
         self.max_time = max_time
         self.require_confirmation = require_confirmation
+        self.max_stall = max_stall
         
         # Destructive actions that need confirmation
         self.destructive_actions = {
@@ -158,6 +165,7 @@ class ReActAgentLoop:
         start_time = time.time()
         scratchpad = []  # Running list of Thought/Action/Observation tuples
         completed_actions = []  # Track (action_name, action_input) for rollback
+        consecutive_no_tool = 0  # Stall detector
         
         logger.info(f"Starting ReAct loop for: '{query}'")
         
@@ -174,6 +182,11 @@ class ReActAgentLoop:
                 trace.final_answer = "I ran out of time processing your request. Here's what I found so far:\n"
                 trace.final_answer += self._summarize_scratchpad(scratchpad)
                 break
+
+            # Compact scratchpad to prevent context window bloat
+            if len(scratchpad) > SCRATCHPAD_SUMMARIZE_THRESHOLD:
+                summary = self._summarize_scratchpad(scratchpad)
+                scratchpad = [("Summary of previous steps", summary)]
             
             # === THINK: Ask LLM to reason about next step ===
             t_think_start = time.time()
@@ -202,6 +215,8 @@ class ReActAgentLoop:
                 trace.final_answer = final_answer
                 trace.success = True
                 break
+            
+            tool_executed_this_iter = False
             
             # === ACT: Execute the chosen tool ===
             if action and action in self.tools:
@@ -244,6 +259,7 @@ class ReActAgentLoop:
                     
                     scratchpad.append(("Action", f"{action}({json.dumps(action_input)})"))
                     scratchpad.append(("Observation", observation))
+                    tool_executed_this_iter = True
                     
                 except Exception as e:
                     t_act_end = time.time()
@@ -257,7 +273,6 @@ class ReActAgentLoop:
                         tool_args=action_input,
                         duration_ms=(t_act_end - t_act_start) * 1000,
                     ))
-                    # Generate rollback suggestions for completed actions
                     if completed_actions:
                         trace.rollback_suggestions = self._suggest_rollbacks(
                             completed_actions
@@ -270,14 +285,32 @@ class ReActAgentLoop:
                     scratchpad.append(("Observation", f"ERROR: {error_msg}"))
             
             elif action:
-                # Unknown tool
-                error_msg = f"Unknown tool: {action}"
+                # Unknown tool — give the LLM a corrective hint
+                available = list(self.tools.keys())
+                error_msg = f"Unknown tool: {action}. Choose from: {available}"
                 trace.steps.append(AgentStep(
                     step_type=AgentStepType.ERROR,
                     content=error_msg,
                 ))
-                scratchpad.append(("Action", f"{action}({json.dumps(action_input)})"))
-                scratchpad.append(("Observation", f"ERROR: {error_msg}. Available tools: {list(self.tools.keys())}"))
+                scratchpad.append(("Observation", f"ERROR: {error_msg}"))
+
+            # Stall detection: if no tool was called this iteration, track it
+            if tool_executed_this_iter:
+                consecutive_no_tool = 0
+            else:
+                consecutive_no_tool += 1
+                if consecutive_no_tool >= self.max_stall:
+                    logger.warning(
+                        "ReAct stall detected: %d consecutive iterations without "
+                        "a tool call — forcing final answer", consecutive_no_tool,
+                    )
+                    trace.final_answer = (
+                        "I was unable to make further progress. "
+                        "Here's what I found so far:\n"
+                    )
+                    trace.final_answer += self._summarize_scratchpad(scratchpad)
+                    trace.success = bool(trace.tools_used)
+                    break
         
         else:
             # Hit max iterations

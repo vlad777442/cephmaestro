@@ -8,12 +8,14 @@ Usage (from project root, as root for Ceph access):
   sudo venv/bin/python -m evaluation.runner --all
 
   # Individual evaluations:
-  sudo venv/bin/python -m evaluation.runner --intent --runs 5
   sudo venv/bin/python -m evaluation.runner --react
   sudo venv/bin/python -m evaluation.runner --safety
   sudo venv/bin/python -m evaluation.runner --anomaly
   sudo venv/bin/python -m evaluation.runner --latency --iterations 5
   sudo venv/bin/python -m evaluation.runner --latency --no-cli
+
+  # Results go under evaluation_results/run_YYYYMMDD_HHMMSS/ by default.
+  # Use --flat-output to write directly under --output.
 
 Hardware target: CloudLab node, NVIDIA P100 12 GB VRAM,
                  Ollama llama3.1:8b-instruct-fp16.
@@ -165,18 +167,6 @@ class ProgressTracker:
 
 # ── individual evaluation runners ────────────────────────────────────────
 
-def run_intent(agent, num_runs: int, include_ceph: bool, tracker):
-    from evaluation.intent_eval import IntentEvaluator
-    console.print("\n[bold]§1  Intent Classification[/bold]")
-    ev = IntentEvaluator(agent, include_ceph=include_ceph)
-    console.print(f"    {len(ev.test_cases)} test cases × {num_runs} runs")
-    report = ev.evaluate(num_runs=num_runs, progress_callback=tracker)
-    console.print(
-        f"    [green]Intent accuracy: {report.intent_accuracy_mean:.1f}% "
-        f"± {report.intent_accuracy_std:.1f}%[/green]")
-    return report
-
-
 def run_react(agent, include_ceph: bool, tracker):
     from evaluation.react_eval import ReactEvaluator
     console.print("\n[bold]§2  ReAct vs Simple Mode[/bold]")
@@ -282,13 +272,16 @@ def main():
     parser.add_argument("--config", default=str(DEFAULT_CONFIG),
                         help="Path to config.yaml")
     parser.add_argument("--output", default=str(OUTPUT_DIR),
-                        help="Output directory")
+                        help="Base output directory (each run uses a subfolder unless --flat-output)")
+    parser.add_argument(
+        "--flat-output",
+        action="store_true",
+        help="Write reports directly under --output (no run_<timestamp>/ subfolder)",
+    )
 
     # evaluation selectors
     parser.add_argument("--all", action="store_true",
                         help="Run all evaluations")
-    parser.add_argument("--intent", action="store_true",
-                        help="Run intent classification eval")
     parser.add_argument("--react", action="store_true",
                         help="Run ReAct vs Simple eval")
     parser.add_argument("--safety", action="store_true",
@@ -306,8 +299,6 @@ def main():
                         help="OSD number to use for fault injection (default: 0)")
 
     # parameters
-    parser.add_argument("--runs", type=int, default=5,
-                        help="Number of intent-eval runs (default: 5)")
     parser.add_argument("--iterations", type=int, default=5,
                         help="Latency profiler iterations (default: 5)")
     parser.add_argument("--no-cli", action="store_true",
@@ -317,9 +308,15 @@ def main():
 
     args = parser.parse_args()
 
+    run_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    if args.flat_output:
+        effective_output = Path(args.output)
+    else:
+        effective_output = Path(args.output) / f"run_{run_ts}"
+
     # If nothing selected, default to --all
     run_all = args.all or not any([
-        args.intent, args.react, args.safety, args.anomaly, args.latency,
+        args.react, args.safety, args.anomaly, args.latency,
         args.integration, args.fault_injection,
     ])
 
@@ -331,16 +328,22 @@ def main():
     console.print("[bold cyan]  Ceph-SRE  —  CHEOPS 2026 Evaluation Suite[/bold cyan]")
     console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
     console.print(f"  Model:  {config.get('llm', {}).get('model', '?')}")
-    console.print(f"  Output: {args.output}")
+    console.print(f"  Output: {effective_output}")
     console.print()
 
     t_start = time.time()
     agent, rados_client = create_agent(config)
     include_ceph = not args.no_ceph
 
+    if args.no_ceph and (run_all or args.react):
+        console.print(
+            "[yellow bold]WARNING:[/yellow bold] --no-ceph is set but react "
+            "evaluation requires a live Ceph cluster for nearly all test "
+            "cases. Most tests will be skipped.")
+
     # ── run evaluations ──────────────────────────────────────────────
     tracker = ProgressTracker()
-    intent_report = react_report = safety_report = None
+    react_report = safety_report = None
     anomaly_report = latency_report = integration_report = None
 
     with Progress(
@@ -351,10 +354,6 @@ def main():
         console=console,
     ) as progress:
         tracker.progress = progress
-
-        if run_all or args.intent:
-            intent_report = run_intent(
-                agent, args.runs, include_ceph, tracker)
 
         if run_all or args.react:
             react_report = run_react(agent, include_ceph, tracker)
@@ -378,9 +377,12 @@ def main():
     # ── generate reports ─────────────────────────────────────────────
     from evaluation.report_generator import ReportGenerator
 
-    gen = ReportGenerator(output_dir=args.output)
+    effective_output.mkdir(parents=True, exist_ok=True)
+    gen = ReportGenerator(
+        output_dir=str(effective_output),
+        timestamp=run_ts if not args.flat_output else None,
+    )
     paths = gen.generate(
-        intent_report=intent_report,
         react_report=react_report,
         safety_report=safety_report,
         anomaly_report=anomaly_report,

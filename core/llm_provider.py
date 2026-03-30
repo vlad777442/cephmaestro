@@ -125,11 +125,15 @@ class OllamaProvider(BaseLLMProvider):
     def function_call(self, prompt: str, tools: List[Dict], system: Optional[str] = None) -> Dict[str, Any]:
         """
         Function calling using Ollama with structured output.
+
+        Retries up to ``_FC_MAX_RETRIES`` times on malformed JSON responses
+        before raising.
         """
-        try:
-            tools_description = self._format_tools(tools)
-            
-            function_prompt = f"""You are a function calling assistant. Based on the user's request, determine which function to call and extract the parameters.
+        _FC_MAX_RETRIES = 2
+
+        tools_description = self._format_tools(tools)
+
+        function_prompt = f"""You are a function calling assistant. Based on the user's request, determine which function to call and extract the parameters.
 
 Available functions:
 {tools_description}
@@ -171,40 +175,99 @@ Respond ONLY with a JSON object in this exact format:
     "reasoning": "brief explanation"
 }}"""
 
-            messages = []
-            if system:
-                messages.append({"role": "system", "content": system})
-            messages.append({"role": "user", "content": function_prompt})
-            
-            response = self.client.chat(
-                model=self.model,
-                messages=messages,
-                format="json",
-                options={
-                    "temperature": self.temperature,
-                    "num_predict": self.max_tokens
-                }
-            )
-            
-            content = response['message']['content']
-            
-            # Parse JSON response
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": function_prompt})
+
+        last_error = None
+        for attempt in range(_FC_MAX_RETRIES + 1):
             try:
-                result = json.loads(content)
-                return result
-            except json.JSONDecodeError:
-                # Try to extract JSON from response
-                import re
-                json_match = re.search(r'\{.*\}', content, re.DOTALL)
-                if json_match:
-                    return json.loads(json_match.group())
-                else:
-                    logger.error(f"Could not parse function call response: {content}")
-                    raise ValueError(f"Invalid JSON response from LLM")
-        
-        except Exception as e:
-            logger.error(f"Ollama function call failed: {e}")
-            raise
+                response = self.client.chat(
+                    model=self.model,
+                    messages=messages,
+                    format="json",
+                    options={
+                        "temperature": self.temperature,
+                        "num_predict": self.max_tokens
+                    }
+                )
+
+                content = response['message']['content']
+                result = self._extract_json(content)
+                if result is not None:
+                    if "function" not in result:
+                        result["function"] = "unknown"
+                    return result
+
+                last_error = ValueError(f"Invalid JSON response from LLM")
+                logger.warning(
+                    "function_call JSON parse failed (attempt %d/%d): %s",
+                    attempt + 1, _FC_MAX_RETRIES + 1,
+                    content[:200] if content else "<empty>",
+                )
+                # On retry, nudge the model with an explicit correction message
+                messages.append({"role": "assistant", "content": content or ""})
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        "Your previous response was not valid JSON. "
+                        "Please respond with ONLY a JSON object like: "
+                        '{"function": "...", "parameters": {...}, "reasoning": "..."}'
+                    ),
+                })
+
+            except json.JSONDecodeError as exc:
+                last_error = exc
+                logger.warning("function_call JSON decode error (attempt %d/%d): %s",
+                               attempt + 1, _FC_MAX_RETRIES + 1, exc)
+            except Exception as exc:
+                logger.error(f"Ollama function call failed: {exc}")
+                raise
+
+        logger.error(f"Ollama function call failed after {_FC_MAX_RETRIES + 1} attempts: {last_error}")
+        raise ValueError(f"Invalid JSON response from LLM")
+
+    @staticmethod
+    def _extract_json(text: str) -> Optional[Dict[str, Any]]:
+        """Try multiple strategies to extract a JSON object from LLM output."""
+        if not text or not text.strip():
+            return None
+
+        import re
+
+        # Strategy 1: direct parse
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            pass
+
+        # Strategy 2: strip markdown code fences
+        stripped = re.sub(r"^```(?:json)?\s*\n?", "", text.strip(), flags=re.MULTILINE)
+        stripped = re.sub(r"\n?```\s*$", "", stripped.strip(), flags=re.MULTILINE)
+        try:
+            return json.loads(stripped)
+        except json.JSONDecodeError:
+            pass
+
+        # Strategy 3: find the outermost balanced braces (non-greedy)
+        brace_depth = 0
+        start_idx = None
+        for i, ch in enumerate(text):
+            if ch == '{':
+                if brace_depth == 0:
+                    start_idx = i
+                brace_depth += 1
+            elif ch == '}':
+                brace_depth -= 1
+                if brace_depth == 0 and start_idx is not None:
+                    candidate = text[start_idx:i + 1]
+                    try:
+                        return json.loads(candidate)
+                    except json.JSONDecodeError:
+                        start_idx = None
+
+        return None
     
     def _format_tools(self, tools: List[Dict]) -> str:
         """Format tools for prompt."""

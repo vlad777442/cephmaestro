@@ -5,7 +5,6 @@ Entry point:
   sudo venv/bin/python -m evaluation.runner --all
 
 Individual evaluations:
-  sudo venv/bin/python -m evaluation.runner --intent --runs 5
   sudo venv/bin/python -m evaluation.runner --react
   sudo venv/bin/python -m evaluation.runner --safety
   sudo venv/bin/python -m evaluation.runner --anomaly

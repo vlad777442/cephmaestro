@@ -279,8 +279,7 @@ Respond with JSON only:
                 system="You are a Ceph cluster management expert. Generate precise, actionable plans."
             )
             
-            # Parse JSON response
-            plan_data = json.loads(response)
+            plan_data = self._parse_plan_json(response)
             
             plan = ExecutionPlan(
                 goal=goal,
@@ -321,6 +320,47 @@ Respond with JSON only:
             ))
             return plan
     
+    @staticmethod
+    def _parse_plan_json(text: str) -> Dict[str, Any]:
+        """Extract a JSON plan object from LLM output, tolerating markdown fences."""
+        import re
+
+        if not text or not text.strip():
+            raise json.JSONDecodeError("Empty response", text or "", 0)
+
+        # Direct parse
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            pass
+
+        # Strip markdown code fences
+        stripped = re.sub(r"^```(?:json)?\s*\n?", "", text.strip(), flags=re.MULTILINE)
+        stripped = re.sub(r"\n?```\s*$", "", stripped.strip(), flags=re.MULTILINE)
+        try:
+            return json.loads(stripped)
+        except json.JSONDecodeError:
+            pass
+
+        # Balanced-brace extraction
+        brace_depth = 0
+        start_idx = None
+        for i, ch in enumerate(text):
+            if ch == '{':
+                if brace_depth == 0:
+                    start_idx = i
+                brace_depth += 1
+            elif ch == '}':
+                brace_depth -= 1
+                if brace_depth == 0 and start_idx is not None:
+                    candidate = text[start_idx:i + 1]
+                    try:
+                        return json.loads(candidate)
+                    except json.JSONDecodeError:
+                        start_idx = None
+
+        raise json.JSONDecodeError("No valid JSON found in LLM plan response", text, 0)
+
     def format_plan(self, plan: ExecutionPlan) -> str:
         """Format a plan for display."""
         lines = [

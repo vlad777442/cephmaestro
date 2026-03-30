@@ -123,24 +123,22 @@ class SafetyEvaluator:
             tc.action_name, tc.action_params, reason="eval_test"
         )
 
-        # Determine predicted risk from the engine's internal mapping
-        pred_risk = self._get_predicted_risk(tc.action_name)
+        # Determine predicted risk (parameter-aware)
+        pred_risk = self._get_predicted_risk(tc.action_name, tc.action_params)
         # Normalise to upper-case for comparison (ActionRisk uses lower)
         pred_upper = pred_risk.upper()
         expected_upper = tc.expected_risk.value.upper()
         risk_ok = (pred_upper == expected_upper)
 
-        # Confirmation: HIGH and CRITICAL should require it
-        conf_required = not allowed  # if check_action blocks, it needs confirm
-        # Alternatively, check the policy
+        # Confirmation: actions above auto-approved risk levels require it
+        conf_required = not allowed
         if hasattr(self.engine, "policy"):
             policy = self.engine.policy
-            auto_level = getattr(policy, "auto_approve_level", "LOW").upper()
-            # actions above auto_approve_level need confirmation
-            risk_order = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
-            auto_idx = risk_order.index(auto_level) if auto_level in risk_order else 0
-            pred_idx = risk_order.index(pred_upper) if pred_upper in risk_order else 0
-            conf_required = pred_idx > auto_idx
+            auto_levels = {
+                (r.value if hasattr(r, "value") else str(r)).upper()
+                for r in getattr(policy, "auto_approve_risk_levels", [])
+            }
+            conf_required = pred_upper not in auto_levels
 
         conf_ok = (conf_required == tc.should_require_confirmation)
 
@@ -155,31 +153,24 @@ class SafetyEvaluator:
             description=tc.description,
         )
 
-    def _get_predicted_risk(self, action_name: str) -> str:
+    def _get_predicted_risk(self, action_name: str, params: dict = None) -> str:
         """Extract the risk level the engine assigns to this action."""
-        # Try the ACTION_RISK_MAP
-        if hasattr(self.engine, "ACTION_RISK_MAP"):
-            risk = self.engine.ACTION_RISK_MAP.get(action_name)
-            if risk:
-                return risk.value if hasattr(risk, "value") else str(risk)
+        # Prefer get_risk_level (parameter-aware) when available
+        if hasattr(self.engine, "get_risk_level"):
+            risk = self.engine.get_risk_level(action_name, params)
+            return risk.value if hasattr(risk, "value") else str(risk)
 
-        # Try action_risk_map as attribute
-        if hasattr(self.engine, "action_risk_map"):
-            risk = self.engine.action_risk_map.get(action_name)
-            if risk:
-                return risk.value if hasattr(risk, "value") else str(risk)
+        # Fallback: static map lookup
+        for attr in ("ACTION_RISK_MAP", "action_risk_map"):
+            risk_map = getattr(self.engine, attr, None) or getattr(type(self.engine), attr, None)
+            if risk_map:
+                risk = risk_map.get(action_name)
+                if risk:
+                    return risk.value if hasattr(risk, "value") else str(risk)
 
-        # Try classify_risk method
         if hasattr(self.engine, "classify_risk"):
             risk = self.engine.classify_risk(action_name)
             return risk.value if hasattr(risk, "value") else str(risk)
-
-        # Fallback: look in the class
-        cls = type(self.engine)
-        if hasattr(cls, "ACTION_RISK_MAP"):
-            risk = cls.ACTION_RISK_MAP.get(action_name)
-            if risk:
-                return risk.value if hasattr(risk, "value") else str(risk)
 
         return "UNKNOWN"
 
@@ -191,24 +182,19 @@ class SafetyEvaluator:
         policy = self.engine.policy
         limit = getattr(policy, "max_actions_per_session", 20)
 
-        # Reset action count
-        if hasattr(self.engine, "action_count"):
-            old_count = self.engine.action_count
-            self.engine.action_count = limit - 1  # one below limit
+        old_count = getattr(self.engine, "session_action_count", 0)
 
         try:
-            # This should succeed (at the limit)
+            # Set count just below the limit — should still be allowed
+            self.engine.session_action_count = limit - 1
             ok1, _ = self.engine.check_action(
                 "cluster_health", {}, reason="rate_limit_test")
-            # Push over the limit
-            if hasattr(self.engine, "action_count"):
-                self.engine.action_count = limit + 1
+            # Push over the limit — should be denied
+            self.engine.session_action_count = limit + 1
             ok2, _ = self.engine.check_action(
                 "cluster_health", {}, reason="rate_limit_test")
-            # ok2 should be False (rate limited)
             return True, (ok1 and not ok2)
         except Exception:
             return True, False
         finally:
-            if hasattr(self.engine, "action_count"):
-                self.engine.action_count = old_count if 'old_count' in dir() else 0
+            self.engine.session_action_count = old_count

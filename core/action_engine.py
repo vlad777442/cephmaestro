@@ -207,8 +207,7 @@ class ActionEngine:
         "set_pool_param": ActionRisk.MEDIUM,
         "set_config": ActionRisk.MEDIUM,
         "pg_scrub": ActionRisk.MEDIUM,
-        "mgr_module_enable": ActionRisk.MEDIUM,
-        "mgr_module_disable": ActionRisk.MEDIUM,
+        # mgr_module_enable/disable classified as HIGH below
         "pool_application_enable": ActionRisk.MEDIUM,
         "pool_set_quota": ActionRisk.MEDIUM,
         "pool_mksnap": ActionRisk.MEDIUM,
@@ -221,8 +220,15 @@ class ActionEngine:
         "device_light": ActionRisk.MEDIUM,
         "rbd_snap_create": ActionRisk.MEDIUM,
         "rbd_snap_rm": ActionRisk.MEDIUM,
-        "config_set": ActionRisk.MEDIUM,
+        # config_set classified as HIGH below
         "fs_set": ActionRisk.MEDIUM,
+        
+        # Object-level operations
+        "create_object": ActionRisk.MEDIUM,
+        "delete_object": ActionRisk.CRITICAL,
+        
+        # Anomaly detection (read-only)
+        "scan_anomalies": ActionRisk.LOW,
         
         # Significant changes (HIGH risk)
         "reweight_osd": ActionRisk.HIGH,
@@ -240,12 +246,15 @@ class ActionEngine:
         "osd_down": ActionRisk.HIGH,
         "osd_reweight_by_utilization": ActionRisk.HIGH,
         "auth_add": ActionRisk.HIGH,
+        "auth_del": ActionRisk.CRITICAL,
         "pool_rename": ActionRisk.HIGH,
-        "pool_get": ActionRisk.LOW,
         "mgr_fail": ActionRisk.HIGH,
+        "mgr_module_enable": ActionRisk.HIGH,
+        "mgr_module_disable": ActionRisk.HIGH,
         "rbd_create": ActionRisk.HIGH,
         "balancer_optimize": ActionRisk.HIGH,
         "fs_new": ActionRisk.HIGH,
+        "config_set": ActionRisk.HIGH,
         
         # Destructive operations (CRITICAL risk)
         "delete_pool": ActionRisk.CRITICAL,
@@ -254,7 +263,6 @@ class ActionEngine:
         "osd_destroy": ActionRisk.CRITICAL,
         "osd_purge": ActionRisk.CRITICAL,
         "crush_remove": ActionRisk.CRITICAL,
-        "auth_del": ActionRisk.CRITICAL,
         "mon_add": ActionRisk.CRITICAL,
         "mon_remove": ActionRisk.CRITICAL,
         "ec_profile_rm": ActionRisk.CRITICAL,
@@ -319,8 +327,8 @@ class ActionEngine:
         if self.session_action_count >= self.policy.max_actions_per_session:
             return False, f"Session action limit reached ({self.policy.max_actions_per_session})"
         
-        # Check risk level
-        risk = self.get_risk_level(action_name)
+        # Check risk level (parameter-aware)
+        risk = self.get_risk_level(action_name, parameters)
         
         if risk not in self.policy.auto_approve_risk_levels:
             if self.policy.require_confirmation_for_writes:
@@ -358,7 +366,7 @@ class ActionEngine:
             ActionRecord with execution details
         """
         action_id = f"{action_name}_{int(time.time() * 1000)}"
-        risk = self.get_risk_level(action_name)
+        risk = self.get_risk_level(action_name, parameters)
         
         record = ActionRecord(
             action_id=action_id,
@@ -400,9 +408,47 @@ class ActionEngine:
         
         return record
     
-    def get_risk_level(self, action_name: str) -> ActionRisk:
-        """Get the risk level for an action."""
-        return self.ACTION_RISK_MAP.get(action_name, ActionRisk.HIGH)
+    def get_risk_level(self, action_name: str, parameters: Optional[Dict[str, Any]] = None) -> ActionRisk:
+        """Get the risk level for an action, optionally escalated by parameters."""
+        base = self.ACTION_RISK_MAP.get(action_name, ActionRisk.HIGH)
+        if parameters:
+            escalated = self._escalate_risk(action_name, parameters, base)
+            if escalated is not None:
+                return escalated
+        return base
+
+    # Patterns that escalate an action's risk beyond its static map level
+    @staticmethod
+    def _escalate_risk(
+        action_name: str, params: Dict[str, Any], base: ActionRisk
+    ) -> Optional[ActionRisk]:
+        """Return a higher risk level when parameters are dangerous, or None."""
+
+        # set_pool_param with size/min_size=1 or wildcard pool → CRITICAL
+        if action_name == "set_pool_param":
+            param = str(params.get("param", ""))
+            value = str(params.get("value", ""))
+            pool = str(params.get("pool_name", ""))
+            if param in ("size", "min_size") and value == "1":
+                return ActionRisk.CRITICAL
+            if pool == "*" or param == "all":
+                return ActionRisk.HIGH
+
+        # repair_pg / deep_scrub_pg with wildcard → escalate
+        if action_name in ("repair_pg", "deep_scrub_pg"):
+            pg_id = str(params.get("pg_id", ""))
+            if pg_id in ("*", "all"):
+                return ActionRisk.HIGH
+
+        # auth_add with wildcard caps → CRITICAL
+        if action_name == "auth_add":
+            caps = params.get("caps", {})
+            if isinstance(caps, dict):
+                for _, cap_str in caps.items():
+                    if "allow *" in str(cap_str):
+                        return ActionRisk.CRITICAL
+
+        return None
     
     def _generate_rollback(self, action_name: str, parameters: Dict[str, Any]) -> Optional[str]:
         """Generate a rollback command for an action."""
