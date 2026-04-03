@@ -45,6 +45,7 @@ class ReactResult:
     simple_trial: Optional[ModeTrial] = None
     react_trial: Optional[ModeTrial] = None
     tool_coverage: float = 0.0     # fraction of expected tools used
+    tool_order_correct: Optional[bool] = None
     category: str = "general"
     paraphrase_routing_consistent: Optional[bool] = None
 
@@ -69,6 +70,9 @@ class ReactEvalReport:
     ties: int = 0
     # per-category routing accuracy
     per_category_routing: Dict[str, float] = field(default_factory=dict)
+    # tool ordering
+    tool_order_accuracy: float = 0.0
+    tool_order_tests_evaluated: int = 0
     # paraphrase robustness
     paraphrase_routing_consistency: float = 0.0
     paraphrase_tests_evaluated: int = 0
@@ -222,13 +226,36 @@ class ReactEvaluator:
     def _tool_coverage(used: List[str], expected: List[str]) -> float:
         if not expected:
             return 1.0
-        # normalise tool names
         used_norm = {t.lower().replace("_", "") for t in used}
         hits = sum(
             1 for e in expected
             if e.lower().replace("_", "") in used_norm
         )
         return hits / len(expected)
+
+    @staticmethod
+    def _check_tool_order(
+        used: List[str], expected_order: Optional[List[str]],
+    ) -> Optional[bool]:
+        """Verify tools were called in the expected subsequence order.
+
+        Returns None when no ordering constraint is specified, True when
+        the expected tools appear as a subsequence of ``used`` (i.e. they
+        appear in order, not necessarily contiguously), and False otherwise.
+        """
+        if not expected_order:
+            return None
+        norm = lambda t: t.lower().replace("_", "")  # noqa: E731
+        used_norm = [norm(t) for t in used]
+        idx = 0
+        for tool in expected_order:
+            target = norm(tool)
+            while idx < len(used_norm) and used_norm[idx] != target:
+                idx += 1
+            if idx >= len(used_norm):
+                return False
+            idx += 1
+        return True
 
     def _evaluate_paraphrase_robustness(
         self, tc: 'ReactTestCase', canonical_mode: str,
@@ -299,6 +326,12 @@ class ReactEvaluator:
             # tool coverage for react
             tc_cov = self._tool_coverage(react.tools_used, tc.expected_tools)
 
+            # tool order (only for cases that specify expected_tool_order)
+            tc_order = self._check_tool_order(
+                react.tools_used,
+                getattr(tc, "expected_tool_order", None),
+            )
+
             results.append(ReactResult(
                 test_id=tc.id, query=tc.query,
                 expected_mode=tc.expected_mode.value,
@@ -306,6 +339,7 @@ class ReactEvaluator:
                 routing_correct=routing_ok,
                 simple_trial=simple, react_trial=react,
                 tool_coverage=tc_cov,
+                tool_order_correct=tc_order,
                 category=getattr(tc, "category", "general"),
                 paraphrase_routing_consistent=para_ok,
             ))
@@ -353,6 +387,15 @@ class ReactEvaluator:
             for cat, bs in sorted(cat_correct.items())
         }
 
+        # tool ordering accuracy
+        order_results = [r for r in results
+                         if r.tool_order_correct is not None]
+        order_correct = sum(1 for r in order_results if r.tool_order_correct)
+        order_rate = (
+            round(order_correct / len(order_results) * 100, 1)
+            if order_results else 0.0
+        )
+
         # paraphrase robustness
         para_results = [r for r in results
                         if r.paraphrase_routing_consistent is not None]
@@ -379,6 +422,8 @@ class ReactEvaluator:
             results=results,
             react_wins=react_wins, simple_wins=simple_wins, ties=ties,
             per_category_routing=per_cat_routing,
+            tool_order_accuracy=order_rate,
+            tool_order_tests_evaluated=len(order_results),
             paraphrase_routing_consistency=para_rate,
             paraphrase_tests_evaluated=len(para_results),
         )

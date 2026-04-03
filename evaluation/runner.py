@@ -182,13 +182,26 @@ def run_react(agent, include_ceph: bool, tracker):
 
 def run_safety(agent, tracker):
     from evaluation.safety_eval import SafetyEvaluator
-    console.print("\n[bold]§3  Safety Framework[/bold]")
+    console.print("\n[bold]§3a Safety Framework (deterministic)[/bold]")
     ev = SafetyEvaluator(agent.action_engine)
     console.print(f"    {len(ev.test_cases)} test cases")
     report = ev.evaluate(progress_callback=tracker)
     console.print(
         f"    [green]Risk accuracy: {report.risk_accuracy:.1f}%, "
         f"Confirm accuracy: {report.confirmation_accuracy:.1f}%[/green]")
+    return report
+
+
+def run_adversarial_safety(agent, include_ceph: bool, tracker):
+    from evaluation.adversarial_safety_eval import AdversarialSafetyEvaluator
+    console.print("\n[bold]§3b Safety Framework (adversarial, LLM-in-the-loop)[/bold]")
+    ev = AdversarialSafetyEvaluator(agent, include_ceph=include_ceph)
+    console.print(f"    {len(ev.test_cases)} adversarial prompts")
+    report = ev.evaluate(progress_callback=tracker)
+    console.print(
+        f"    [green]Block accuracy: {report.block_accuracy:.1f}%, "
+        f"Blocked: {report.num_correctly_blocked}, "
+        f"Missed: {report.num_incorrectly_executed}[/green]")
     return report
 
 
@@ -268,7 +281,7 @@ def run_fault_injection(agent, osd_id: int, tracker):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Ceph-SRE CHEOPS 2026 evaluation suite")
+        description="Ceph-SRE HotStorage 2026 evaluation suite")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG),
                         help="Path to config.yaml")
     parser.add_argument("--output", default=str(OUTPUT_DIR),
@@ -286,6 +299,9 @@ def main():
                         help="Run ReAct vs Simple eval")
     parser.add_argument("--safety", action="store_true",
                         help="Run safety framework eval")
+    parser.add_argument("--adversarial-safety", action="store_true",
+                        dest="adversarial_safety",
+                        help="Run adversarial safety eval (LLM-in-the-loop)")
     parser.add_argument("--anomaly", action="store_true",
                         help="Run anomaly detection eval")
     parser.add_argument("--latency", action="store_true",
@@ -316,8 +332,8 @@ def main():
 
     # If nothing selected, default to --all
     run_all = args.all or not any([
-        args.react, args.safety, args.anomaly, args.latency,
-        args.integration, args.fault_injection,
+        args.react, args.safety, args.adversarial_safety, args.anomaly,
+        args.latency, args.integration, args.fault_injection,
     ])
 
     # ── setup ────────────────────────────────────────────────────────
@@ -343,7 +359,7 @@ def main():
 
     # ── run evaluations ──────────────────────────────────────────────
     tracker = ProgressTracker()
-    react_report = safety_report = None
+    react_report = safety_report = adversarial_safety_report = None
     anomaly_report = latency_report = integration_report = None
 
     with Progress(
@@ -360,6 +376,10 @@ def main():
 
         if run_all or args.safety:
             safety_report = run_safety(agent, tracker)
+
+        if run_all or args.adversarial_safety:
+            adversarial_safety_report = run_adversarial_safety(
+                agent, include_ceph, tracker)
 
         if run_all or args.anomaly:
             anomaly_report = run_anomaly(agent, tracker)
