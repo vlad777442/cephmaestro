@@ -49,11 +49,18 @@ class LLMAgent:
         "Classify the user's query into exactly one mode:\n\n"
         "SIMPLE — The query can be answered with a single tool call.\n"
         "Examples: 'is the cluster healthy?', 'list all pools', 'show OSD status',\n"
-        "'what is a CRUSH map?', 'show storage statistics'.\n\n"
+        "'what is a CRUSH map?', 'show storage statistics',\n"
+        "'repair PG 1.a', 'deep scrub PG 2.b', 'enable Prometheus module',\n"
+        "'set config option X', 'increase pg_num for pool Y'.\n\n"
         "REACT — The query requires multi-step reasoning, investigation,\n"
         "diagnosis, planning, or combining results from several tools.\n"
         "Examples: 'troubleshoot why the cluster is slow', 'diagnose degraded PGs\n"
-        "and suggest fixes', 'plan a capacity expansion', 'create a maintenance report'.\n\n"
+        "and suggest fixes', 'plan a capacity expansion', 'create a maintenance report',\n"
+        "'create a pool with the right CRUSH rule', 'safely remove OSD 21',\n"
+        "'add a new monitor node', 'rotate client keys'.\n\n"
+        "Key distinction: If the user specifies exact parameters (PG ID, OSD ID,\n"
+        "pool name, config key), it is usually SIMPLE. If they need the agent to\n"
+        "discover parameters or chain multiple steps, it is REACT.\n\n"
         "Respond with ONLY the single word: SIMPLE or REACT"
     )
     
@@ -345,7 +352,10 @@ class LLMAgent:
             # Route: complex queries → ReAct agent loop
             if use_react:
                 logger.info(f"Routing to ReAct agent loop (router: {routing_ms:.0f} ms)")
-                result = self._process_with_react(user_prompt, auto_confirm, start_time)
+                result = self._process_with_react(
+                    user_prompt, auto_confirm, start_time,
+                    pre_classified_op=OperationType.DIAGNOSE_CLUSTER,
+                )
                 if result.latency_breakdown:
                     result.latency_breakdown.routing_ms = routing_ms
                 return result
@@ -369,7 +379,10 @@ class LLMAgent:
                     f"Low confidence ({intent.confidence:.2f} < {self.confidence_threshold}), "
                     f"escalating to ReAct"
                 )
-                result = self._process_with_react(user_prompt, auto_confirm, start_time)
+                result = self._process_with_react(
+                    user_prompt, auto_confirm, start_time,
+                    pre_classified_op=intent.operation,
+                )
                 if result.latency_breakdown:
                     result.latency_breakdown.routing_ms = routing_ms
                 result.metadata["escalated_from_low_confidence"] = True
@@ -426,7 +439,10 @@ class LLMAgent:
                 execution_time=time.time() - start_time
             )
     
-    def _process_with_react(self, prompt: str, auto_confirm: bool, start_time: float) -> OperationResult:
+    def _process_with_react(
+        self, prompt: str, auto_confirm: bool, start_time: float,
+        pre_classified_op: Optional[OperationType] = None,
+    ) -> OperationResult:
         """
         Process a complex query using the ReAct agent loop.
         
@@ -436,17 +452,26 @@ class LLMAgent:
         3. Analyze results
         4. Chain additional tool calls if needed
         5. Provide a comprehensive answer
+        
+        Args:
+            pre_classified_op: If provided, skip the redundant
+                classify_intent() call and use this operation type
+                for result tagging. This avoids wasting 35-105s on
+                re-running function_call() for ambiguous prompts.
         """
         context = {}
         if self.conversation.messages:
             context["conversation_history"] = self.conversation.get_context()
         
-        # Classify intent first so we can tag the result correctly
-        try:
-            pre_intent = self.classify_intent(prompt)
-            classified_op = pre_intent.operation
-        except Exception:
-            classified_op = OperationType.DIAGNOSE_CLUSTER
+        # Use pre-classified operation if available; skip redundant classification
+        if pre_classified_op is not None:
+            classified_op = pre_classified_op
+        else:
+            try:
+                pre_intent = self.classify_intent(prompt)
+                classified_op = pre_intent.operation
+            except Exception:
+                classified_op = OperationType.DIAGNOSE_CLUSTER
         
         # Run the ReAct loop
         trace: AgentTrace = self.react_loop.run(

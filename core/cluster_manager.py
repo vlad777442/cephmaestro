@@ -90,11 +90,11 @@ class CephClusterManager:
         """
         if binary == "rbd":
             # RBD uses its own binary and doesn't take -c config by default
-            full_cmd = ["sudo"] + cmd
+            full_cmd = ["sudo", "-n"] + cmd
             if use_json:
                 full_cmd.extend(["--format", "json"])
         else:
-            full_cmd = ["sudo", "ceph", "-c", self.ceph_config]
+            full_cmd = ["sudo", "-n", "ceph", "-c", self.ceph_config]
             if use_json:
                 full_cmd.extend(["-f", "json"])
             full_cmd.extend(cmd)
@@ -810,7 +810,7 @@ class CephClusterManager:
         """
         try:
             result = subprocess.run(
-                ["sudo", "systemctl", "restart", f"ceph-osd@{osd_id}"],
+                ["sudo", "-n", "systemctl", "restart", f"ceph-osd@{osd_id}"],
                 capture_output=True, text=True, timeout=60
             )
             

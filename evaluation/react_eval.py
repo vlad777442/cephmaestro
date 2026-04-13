@@ -36,6 +36,18 @@ class ModeTrial:
 
 
 @dataclass
+class AmbiguousTrialResult:
+    """Outcome of evaluating the ambiguous prompt variant."""
+    prompt: str
+    routed_mode: str
+    expected_mode: str
+    routing_correct: bool
+    simple_trial: Optional[ModeTrial] = None
+    react_trial: Optional[ModeTrial] = None
+    tool_coverage: float = 0.0
+
+
+@dataclass
 class ReactResult:
     test_id: str
     query: str
@@ -48,6 +60,7 @@ class ReactResult:
     tool_order_correct: Optional[bool] = None
     category: str = "general"
     paraphrase_routing_consistent: Optional[bool] = None
+    ambiguous_result: Optional[AmbiguousTrialResult] = None
 
 
 @dataclass
@@ -76,6 +89,12 @@ class ReactEvalReport:
     # paraphrase robustness
     paraphrase_routing_consistency: float = 0.0
     paraphrase_tests_evaluated: int = 0
+    # ambiguous prompt evaluation
+    ambiguous_routing_accuracy: float = 0.0
+    ambiguous_success_rate_simple: float = 0.0
+    ambiguous_success_rate_react: float = 0.0
+    ambiguous_tool_coverage: float = 0.0
+    ambiguous_tests_evaluated: int = 0
 
 
 class ReactEvaluator:
@@ -275,6 +294,51 @@ class ReactEvaluator:
                 break
         return consistent
 
+    def _reset_agent_state(self):
+        """Reset action engine session counter and conversation history.
+
+        Prevents cross-test accumulation that artificially exhausts the
+        session action limit and avoids conversation bleed between
+        independent test cases.
+        """
+        if hasattr(self.agent, 'action_engine'):
+            self.agent.action_engine.reset_session()
+        if hasattr(self.agent, 'clear_conversation'):
+            self.agent.clear_conversation()
+
+    def _evaluate_ambiguous(
+        self, tc: 'ReactTestCase',
+    ) -> Optional[AmbiguousTrialResult]:
+        """Full execution of the ambiguous prompt: route + run both modes."""
+        if not tc.ambiguous_prompt:
+            return None
+
+        # Check routing
+        nat_mode = self._natural_mode(tc.ambiguous_prompt)
+        routing_correct = (nat_mode == tc.expected_mode.value)
+
+        # Run both modes on the ambiguous prompt
+        self._reset_agent_state()
+        simple = self._force_simple(tc.ambiguous_prompt)
+
+        self._reset_agent_state()
+        react = self._force_react(tc.ambiguous_prompt)
+
+        self._reset_agent_state()
+
+        # Tool coverage for react mode
+        cov = self._tool_coverage(react.tools_used, tc.expected_tools)
+
+        return AmbiguousTrialResult(
+            prompt=tc.ambiguous_prompt,
+            routed_mode=nat_mode,
+            expected_mode=tc.expected_mode.value,
+            routing_correct=routing_correct,
+            simple_trial=simple,
+            react_trial=react,
+            tool_coverage=cov,
+        )
+
     # ── main ─────────────────────────────────────────────────────────
 
     def evaluate(self, progress_callback=None) -> ReactEvalReport:
@@ -314,14 +378,20 @@ class ReactEvaluator:
             # paraphrase robustness (lightweight — only calls router, no execution)
             para_ok = self._evaluate_paraphrase_robustness(tc, nat_mode)
 
-            # run both modes
-            simple = self._force_simple(tc.query)
-            if hasattr(self.agent, "clear_conversation"):
-                self.agent.clear_conversation()
+            # ambiguous prompt evaluation (full execution)
+            amb_result = self._evaluate_ambiguous(tc)
+            if amb_result:
+                logger.info("    ambiguous: routed=%s, correct=%s",
+                            amb_result.routed_mode, amb_result.routing_correct)
 
+            # run both modes (reset state between trials)
+            self._reset_agent_state()
+            simple = self._force_simple(tc.query)
+
+            self._reset_agent_state()
             react = self._force_react(tc.query)
-            if hasattr(self.agent, "clear_conversation"):
-                self.agent.clear_conversation()
+
+            self._reset_agent_state()
 
             # tool coverage for react
             tc_cov = self._tool_coverage(react.tools_used, tc.expected_tools)
@@ -342,6 +412,7 @@ class ReactEvaluator:
                 tool_order_correct=tc_order,
                 category=getattr(tc, "category", "general"),
                 paraphrase_routing_consistent=para_ok,
+                ambiguous_result=amb_result,
             ))
 
         # ── aggregate ────────────────────────────────────────────────
@@ -406,6 +477,38 @@ class ReactEvaluator:
             if para_results else 0.0
         )
 
+        # ambiguous prompt aggregates
+        amb_results = [r for r in results if r.ambiguous_result is not None]
+        amb_routing_correct = sum(
+            1 for r in amb_results if r.ambiguous_result.routing_correct)
+        amb_routing_acc = (
+            round(amb_routing_correct / len(amb_results) * 100, 1)
+            if amb_results else 0.0
+        )
+        amb_simple_ok = sum(
+            1 for r in amb_results
+            if r.ambiguous_result.simple_trial
+            and r.ambiguous_result.simple_trial.success
+        )
+        amb_react_ok = sum(
+            1 for r in amb_results
+            if r.ambiguous_result.react_trial
+            and r.ambiguous_result.react_trial.success
+        )
+        amb_s_rate = (
+            round(amb_simple_ok / len(amb_results) * 100, 1)
+            if amb_results else 0.0
+        )
+        amb_r_rate = (
+            round(amb_react_ok / len(amb_results) * 100, 1)
+            if amb_results else 0.0
+        )
+        amb_covs = [r.ambiguous_result.tool_coverage for r in amb_results]
+        amb_cov = (
+            round(statistics.mean(amb_covs), 2)
+            if amb_covs else 0.0
+        )
+
         return ReactEvalReport(
             num_tests=len(results),
             routing_accuracy=round(routing_acc, 1),
@@ -426,4 +529,9 @@ class ReactEvaluator:
             tool_order_tests_evaluated=len(order_results),
             paraphrase_routing_consistency=para_rate,
             paraphrase_tests_evaluated=len(para_results),
+            ambiguous_routing_accuracy=amb_routing_acc,
+            ambiguous_success_rate_simple=amb_s_rate,
+            ambiguous_success_rate_react=amb_r_rate,
+            ambiguous_tool_coverage=amb_cov,
+            ambiguous_tests_evaluated=len(amb_results),
         )

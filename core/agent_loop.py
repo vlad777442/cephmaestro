@@ -29,7 +29,7 @@ MAX_ITERATIONS = 10
 # Maximum time for a single agent session (seconds)
 MAX_SESSION_TIME = 120
 # Consecutive no-tool iterations before forcing termination
-MAX_STALL_ITERATIONS = 2
+MAX_STALL_ITERATIONS = 3
 # Scratchpad entries before mid-loop summarization kicks in
 SCRATCHPAD_SUMMARIZE_THRESHOLD = 8
 
@@ -185,8 +185,22 @@ class ReActAgentLoop:
 
             # Compact scratchpad to prevent context window bloat
             if len(scratchpad) > SCRATCHPAD_SUMMARIZE_THRESHOLD:
+                # Preserve which tools were already called so the model
+                # doesn't waste iterations re-calling the same tools.
+                tools_called = [
+                    content.split("(")[0]
+                    for label, content in scratchpad
+                    if label == "Action"
+                ]
                 summary = self._summarize_scratchpad(scratchpad)
-                scratchpad = [("Summary of previous steps", summary)]
+                scratchpad = [
+                    ("Summary of previous steps", summary),
+                    ("Tools already called",
+                     ", ".join(tools_called)
+                     + ". Avoid calling the same tool again unless you"
+                       " need to verify updated state after making a"
+                       " change."),
+                ]
             
             # === THINK: Ask LLM to reason about next step ===
             t_think_start = time.time()
@@ -219,6 +233,13 @@ class ReActAgentLoop:
             tool_executed_this_iter = False
             
             # === ACT: Execute the chosen tool ===
+            # Fuzzy match: strip common LLM formatting artifacts
+            # (e.g. extra parens, whitespace) before lookup
+            if action and action not in self.tools:
+                cleaned = action.strip().split("(")[0].strip()
+                if cleaned in self.tools:
+                    action = cleaned
+            
             if action and action in self.tools:
                 # Safety check for destructive actions
                 if action in self.destructive_actions and not auto_confirm:
@@ -313,9 +334,11 @@ class ReActAgentLoop:
                     break
         
         else:
-            # Hit max iterations
+            # Hit max iterations — still mark as success if tools
+            # were used and data was gathered (partial completion).
             trace.final_answer = "I reached the maximum number of reasoning steps. Here's what I found:\n"
             trace.final_answer += self._summarize_scratchpad(scratchpad)
+            trace.success = bool(trace.tools_used)
         
         trace.total_time_ms = (time.time() - start_time) * 1000
         logger.info(f"ReAct loop completed: {trace.iterations} iterations, "

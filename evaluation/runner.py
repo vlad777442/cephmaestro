@@ -341,7 +341,7 @@ def main():
     setup_logging(config)
 
     console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
-    console.print("[bold cyan]  Ceph-SRE  —  CHEOPS 2026 Evaluation Suite[/bold cyan]")
+    console.print("[bold cyan]  Ceph-SRE  —  HotStorage 2026 Evaluation Suite[/bold cyan]")
     console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
     console.print(f"  Model:  {config.get('llm', {}).get('model', '?')}")
     console.print(f"  Output: {effective_output}")
@@ -401,6 +401,7 @@ def main():
     gen = ReportGenerator(
         output_dir=str(effective_output),
         timestamp=run_ts if not args.flat_output else None,
+        model_name=config.get('llm', {}).get('model', '?'),
     )
     paths = gen.generate(
         react_report=react_report,

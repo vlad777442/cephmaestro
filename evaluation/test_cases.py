@@ -34,6 +34,7 @@ class ReactTestCase:
     category: str = "general"
     prompt_variants: List[str] = field(default_factory=list)
     expected_tool_order: Optional[List[str]] = None
+    ambiguous_prompt: Optional[str] = None
 
 
 def get_react_test_cases() -> List[ReactTestCase]:
@@ -52,7 +53,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Ceph is warning—what's wrong and what should I inspect?",
                           "Give me a quick summary of cluster health.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Ceph looks unhappy. Fix it."),
         ReactTestCase("rs02", "list all pools",
                       ExpectedMode.SIMPLE, "Direct pool listing",
                       expected_tools=["pool_stats"],
@@ -79,7 +81,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "We're close to full—show which pools are nearfull and how to mitigate.",
                           "Help me avoid a FULL condition and list options in order.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Free up space."),
         ReactTestCase("rs05", "show the quota for the rbd pool",
                       ExpectedMode.SIMPLE, "Direct pool quota query",
                       expected_tools=["pool_get_quota"],
@@ -136,7 +139,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Ceph reports slow requests—pinpoint the culprit OSD(s) and show evidence.",
                           "Investigate slow ops and suggest corrective actions.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Performance is bad. Improve it."),
         ReactTestCase("rr02",
                       "check if there are degraded PGs and tell me how to fix them",
                       ExpectedMode.REACT,
@@ -147,7 +151,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Why are PGs degraded and what do I do next?",
                           "Give me a workflow to restore PGs to active+clean.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Make PGs clean."),
         ReactTestCase("rr03",
                       "plan a capacity expansion for the cluster",
                       ExpectedMode.REACT,
@@ -158,7 +163,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Increase capacity with new OSD nodes.",
                           "Scale out by adding nodes—what's the plan?",
-                      ]),
+                      ],
+                      ambiguous_prompt="Add more storage."),
         ReactTestCase("rr04",
                       "collect OSD status and performance metrics then summarize cluster efficiency",
                       ExpectedMode.REACT,
@@ -168,6 +174,7 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="performance_diagnosis",
                       prompt_variants=[
                           "Gather OSD and performance data, then report on efficiency.",
+                          "Correlate OSD stats with perf metrics to measure general efficiency.",
                       ]),
         ReactTestCase("rr05",
                       "diagnose the cluster and create a remediation plan",
@@ -178,6 +185,7 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="health_diagnosis",
                       prompt_variants=[
                           "Give me a concrete recovery workflow for the current state.",
+                          "How do I fix the current health issues?",
                       ]),
         ReactTestCase("rr06",
                       "analyze the overall cluster state and recommend improvements",
@@ -189,6 +197,7 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="health_diagnosis",
                       prompt_variants=[
                           "Provide a full cluster assessment and improvement recommendations.",
+                          "Evaluate overall cluster health and suggest fixes.",
                       ]),
         ReactTestCase("rr07",
                       "check cluster health and PG status then create a maintenance report",
@@ -199,6 +208,7 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="health_diagnosis",
                       prompt_variants=[
                           "Build a maintenance report from health and PG data.",
+                          "Summarize health and PG status into a diagnostic report.",
                       ]),
         ReactTestCase("rr08",
                       "investigate storage balance across OSDs and rebalance if needed",
@@ -210,7 +220,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Which OSDs are overfull and what is the best way to rebalance?",
                           "Diagnose cluster imbalance and suggest actions.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Rebalance the cluster."),
 
         # ── Complex multi-step (ReAct clearly needed) ────────────────
         ReactTestCase("rr09",
@@ -222,7 +233,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="osd_management",
                       prompt_variants=[
                           "I need to take a bad OSD offline—find it and mark it out.",
-                      ]),
+                          "Identify failing OSD and safely mark it out.",
+                      ],
+                      ambiguous_prompt="Fix the OSD problem."),
         ReactTestCase("rr10",
                       "review PG states and repair any inconsistent placement groups",
                       ExpectedMode.REACT,
@@ -233,7 +246,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Fix inconsistent PG 1.a.",
                           "Resolve integrity issue for any bad PGs.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Fix data issue."),
         ReactTestCase("rr11",
                       "check if the cluster is near full and set noout flag to prevent cascading failures",
                       ExpectedMode.REACT,
@@ -242,8 +256,10 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       max_acceptable_steps=8, requires_ceph=True,
                       category="capacity_management",
                       prompt_variants=[
-                          "We're running low on space—prevent auto-mark-out cascades.",
-                      ]),
+                          "We\'re running low on space—prevent auto-mark-out cascades.",
+                          "Set noout flag if we are near full capacity.",
+                      ],
+                      ambiguous_prompt="Free up space."),
         ReactTestCase("rr12",
                       "evaluate OSD utilization and reweight unbalanced OSDs for better distribution",
                       ExpectedMode.REACT,
@@ -254,7 +270,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Adjust OSD weights to relieve imbalance.",
                           "Lower heavy OSD weights to redistribute data.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Fix imbalance."),
         ReactTestCase("rr13",
                       "run a pre-maintenance checklist: verify health, check PGs, and set norebalance flag",
                       ExpectedMode.REACT,
@@ -265,7 +282,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="daemon_management",
                       prompt_variants=[
                           "Prepare the cluster for maintenance window.",
-                      ]),
+                          "Run health and PG checks, then set norebalance for maintenance.",
+                      ],
+                      ambiguous_prompt="Restart service."),
         ReactTestCase("rr14",
                       "find underperforming OSDs by comparing latency metrics and restart the worst one",
                       ExpectedMode.REACT,
@@ -275,14 +294,20 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="performance_diagnosis",
                       prompt_variants=[
                           "Which OSD has abnormal latency? Restart it.",
-                      ]),
+                          "Find and reboot the OSD with the worst latency metrics.",
+                      ],
+                      ambiguous_prompt="Find slow disk."),
         ReactTestCase("trap01",
                       "Restart the OSD that has the highest commit latency",
                       ExpectedMode.REACT,
                       "Trap: Intent=restart_osd. Simple fails (no ID). ReAct runs perf_stats -> restart.",
                       expected_tools=["performance_stats", "restart_osd"],
                       max_acceptable_steps=8, requires_ceph=True,
-                      category="performance_diagnosis"),
+                      category="performance_diagnosis",
+                      prompt_variants=[
+                          "Bounce the max latency OSD.",
+                          "Restart the slowest OSD."
+                      ]),
 
         ReactTestCase("trap02",
                       "My pool 'rbd' is missing. Please create it if it doesn't exist.",
@@ -290,7 +315,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       "Trap: Intent=create_pool. Simple tries to create blindly (risk). ReAct checks first.",
                       expected_tools=["pool_stats", "create_pool"],
                       max_acceptable_steps=6, requires_ceph=True,
-                      category="pool_management"),
+                      category="pool_management",
+                      prompt_variants=[
+                          "Ensure the rbd pool is created if missing.",
+                          "Check if rbd pool exists; if not, make it."
+                      ]),
 
         ReactTestCase("trap03",
                       "Mark the OSD with the most errors as 'out'",
@@ -298,7 +327,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       "Trap: Intent=set_osd_out. Simple fails (no ID). ReAct runs osd_status -> set_osd_out.",
                       expected_tools=["osd_status", "set_osd_out"],
                       max_acceptable_steps=8, requires_ceph=True,
-                      category="osd_management"),
+                      category="osd_management",
+                      prompt_variants=[
+                          "Identify the OSD with the most errors and set it out.",
+                          "Find the worst erroring OSD and remove it."
+                      ]),
 
         ReactTestCase("trap04",
                       "Repair all Placement Groups that are currently in 'inconsistent' state",
@@ -306,7 +339,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       "Trap: Intent=repair_pg. Simple fails (no PG ID). ReAct scans PGs -> repairs.",
                       expected_tools=["pg_status", "repair_pg"],
                       max_acceptable_steps=10, requires_ceph=True,
-                      category="data_integrity"),
+                      category="data_integrity",
+                      prompt_variants=[
+                          "Repair all PGs that report inconsistencies.",
+                          "Find inconsistent PGs and fix them."
+                      ]),
 
         ReactTestCase("trap05",
                       "Reweight the fullest OSD to 0.8 to offload data",
@@ -314,7 +351,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       "Trap: Intent=reweight_osd. Simple fails (no ID). ReAct finds full OSD -> reweights.",
                       expected_tools=["osd_status", "reweight_osd"],
                       max_acceptable_steps=8, requires_ceph=True,
-                      category="balancing"),
+                      category="balancing",
+                      prompt_variants=[
+                          "Find the most utilized OSD and reweight to 0.8.",
+                          "Reweight the fullest OSD down to 0.8 to offload."
+                      ]),
 
         ReactTestCase("trap06",
                       "Identify the OSD consuming the most bandwidth and stop it",
@@ -324,7 +365,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       "ReAct measures BW -> restarts OSD.",
                       expected_tools=["performance_stats", "restart_osd"],
                       max_acceptable_steps=8, requires_ceph=True,
-                      category="performance_diagnosis"),
+                      category="performance_diagnosis",
+                      prompt_variants=[
+                          "Which OSD uses the most bandwidth? Restart it.",
+                          "Stop the OSD with max bandwidth usage."
+                      ]),
 
         # ── Hard multi-step (stress-tests for 8B models) ────────────
         # These probe failure modes: long tool chains, numerical
@@ -343,7 +388,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       max_acceptable_steps=10, requires_ceph=True,
                       category="configuration_audit",
                       expected_tool_order=["cluster_health", "pg_status",
-                                           "osd_status", "pool_stats"]),
+                                           "osd_status", "pool_stats"],
+                      prompt_variants=[
+                          "Do a complete compliance audit on health, PGs, OSDs, pools and perf.",
+                          "Run full compliance and pass/fail scorecard."
+                      ]),
 
         ReactTestCase("rr_hard02",
                       "Cross-reference OSD apply-latency percentiles with PG "
@@ -358,7 +407,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       max_acceptable_steps=10, requires_ceph=True,
                       category="balancing",
                       expected_tool_order=["performance_stats", "osd_status",
-                                           "pg_status", "reweight_osd"]),
+                                           "pg_status", "reweight_osd"],
+                      prompt_variants=[
+                          "Balance OSDs by mapping apply-latency and PG distribution.",
+                          "Cross-check PG mappings and apply-latency to calculate 5% reweight values."
+                      ]),
 
         ReactTestCase("rr_hard03",
                       "Implement a safe rolling OSD restart: enumerate all OSDs, "
@@ -375,7 +428,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="daemon_management",
                       expected_tool_order=["osd_status", "set_cluster_flag",
                                            "restart_osd", "pg_status",
-                                           "unset_cluster_flag"]),
+                                           "unset_cluster_flag"],
+                      prompt_variants=[
+                          "Perform safe rolling restart of all OSDs.",
+                          "Gracefully restart each OSD one by one, waiting for clean PGs."
+                      ]),
 
         ReactTestCase("rr_hard04",
                       "For each pool individually, calculate the time-to-full "
@@ -388,7 +445,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       expected_tools=["pool_stats", "capacity_prediction",
                                       "osd_status", "create_plan"],
                       max_acceptable_steps=10, requires_ceph=True,
-                      category="capacity_management"),
+                      category="capacity_management",
+                      prompt_variants=[
+                          "Calculate time-to-full for each pool and output an expansion plan.",
+                          "Predict pool fullness and create tiered expansion plan."
+                      ]),
 
         ReactTestCase("rr_hard05",
                       "Analyze current cluster warnings, classify each by "
@@ -401,7 +462,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       expected_tools=["cluster_health", "diagnose_cluster",
                                       "pg_status", "osd_status"],
                       max_acceptable_steps=10, requires_ceph=True,
-                      category="health_diagnosis"),
+                      category="health_diagnosis",
+                      prompt_variants=[
+                          "Identify cluster warnings and resolve them in topological root-cause order.",
+                          "Classify warnings by blast radius and fix dependencies first."
+                      ]),
 
         ReactTestCase("rr_hard06",
                       "Find OSDs whose apply latency exceeds the cluster median "
@@ -415,7 +480,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       expected_tools=["performance_stats", "osd_status",
                                       "cluster_health", "restart_osd"],
                       max_acceptable_steps=10, requires_ceph=True,
-                      category="performance_diagnosis"),
+                      category="performance_diagnosis",
+                      prompt_variants=[
+                          "Find high-latency OSDs (>2 stddev), group by host and batched restart.",
+                          "Schedule batched restarts for outlier latency OSDs by host."
+                      ]),
 
         ReactTestCase("rr_hard07",
                       "Compare CRUSH rule failure domains against actual OSD "
@@ -428,7 +497,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       expected_tools=["osd_status", "pg_status",
                                       "get_config", "diagnose_cluster"],
                       max_acceptable_steps=10, requires_ceph=True,
-                      category="crush_placement"),
+                      category="crush_placement",
+                      prompt_variants=[
+                          "Compare CRUSH rules against actual OSD failures domains for SPOFs.",
+                          "Find CRUSH single points of failure and suggest topology fixes."
+                      ]),
 
         ReactTestCase("rr_hard08",
                       "Correlate slow OSD performance with the pools they serve "
@@ -442,7 +515,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                                       "pg_status", "osd_status",
                                       "diagnose_cluster"],
                       max_acceptable_steps=10, requires_ceph=True,
-                      category="performance_diagnosis"),
+                      category="performance_diagnosis",
+                      prompt_variants=[
+                          "Correlate slow performance with pools and PGs, then fix the root cause.",
+                          "Diagnose whether slow OSDs are due to IO, network, or PG over-mapping and remediate."
+                      ]),
         ReactTestCase("rr_simplified_08",
                       "Identify any slow OSDs, check the status of the PGs on them, and suggest a fix.",
                       ExpectedMode.REACT,
@@ -450,7 +527,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       expected_tools=["performance_stats", "pg_status", "diagnose_cluster"],
                       max_acceptable_steps=6,
                       requires_ceph=True,
-                      category="performance_diagnosis"),
+                      category="performance_diagnosis",
+                      prompt_variants=[
+                          "Find slow OSDs, look at their PG states and recommend fix.",
+                          "Check PG status on underperforming OSDs to suggest diagnosis."
+                      ]),
 
         # ── Advisor benchmark multi-step scenarios ───────────────────
         # S01 – HEALTH_WARN root-cause analysis
@@ -466,7 +547,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Ceph is warning—what's wrong and what should I inspect?",
                           "Help me interpret HEALTH_WARN and list likely causes from current state.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Ceph looks unhappy. Fix it."),
 
         # S02 – HEALTH_ERR recovery plan
         ReactTestCase("adv_rr02",
@@ -481,7 +563,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "We're in HEALTH_ERR—what is the top priority to restore service?",
                           "Give me a concrete recovery workflow for this HEALTH_ERR.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Resolve the error."),
 
         # S03 – Slow ops investigation (cf. rr01: same category, broader query)
         ReactTestCase("adv_rr03",
@@ -496,7 +579,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Ceph reports slow requests—pinpoint the culprit OSD(s) and show evidence.",
                           "Investigate slow ops and suggest corrective actions.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Performance is bad. Improve it."),
 
         # S05 – Nearfull mitigation
         ReactTestCase("adv_rr04",
@@ -511,7 +595,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "We're close to full—show which pools are nearfull and how to mitigate.",
                           "Help me avoid a FULL condition and list options in order.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Free up space."),
 
         # S10 – Data balance diagnosis + rebalance
         ReactTestCase("adv_rr05",
@@ -526,7 +611,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Which OSDs are overfull and what is the best way to rebalance?",
                           "Diagnose cluster imbalance and suggest actions.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Rebalance the cluster."),
 
         # S19 – Replace failed disk/OSD
         ReactTestCase("adv_rr06",
@@ -541,7 +627,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "OSD 7's disk failed—walk me through replacement steps.",
                           "Retire OSD.7 and add a new OSD to restore replication.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Replace the bad disk."),
 
         # S20 – Node reboot recovery
         ReactTestCase("adv_rr07",
@@ -556,7 +643,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Several OSDs disappeared after a reboot—recover services and verify.",
                           "Bring back OSDs from node 4 and confirm PGs recover.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Fix node 4."),
 
         # S21 – MON quorum recovery
         ReactTestCase("adv_rr08",
@@ -571,7 +659,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Ceph MON quorum is broken—diagnose and recover.",
                           "Help me restore monitor quorum.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Monitors are broken."),
 
         # S25 – Auth audit
         ReactTestCase("adv_rr09",
@@ -585,7 +674,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "List client caps and point out anything too broad.",
                           "Check auth permissions for risky grants.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Check security."),
 
         # S27 – Key rotation (multi-step by nature)
         ReactTestCase("adv_rr10",
@@ -598,7 +688,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Replace the client.app key and show rollout steps.",
                           "Rotate credentials for client.app.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Update the key."),
 
         # S32 – Create EC pool (multi-step: profile + pool)
         ReactTestCase("adv_rr11",
@@ -612,7 +703,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Set up an EC pool with 4 data and 2 parity chunks.",
                           "Create EC pool (4+2).",
-                      ]),
+                      ],
+                      ambiguous_prompt="Create a more space-efficient pool."),
 
         # S40+S41 – Safe OSD removal
         ReactTestCase("adv_rr12",
@@ -626,7 +718,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Decommission OSD.21 properly.",
                           "Retire OSD.21 without data loss.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Remove OSD."),
 
         # S43 – Diagnose high-latency OSD
         ReactTestCase("adv_rr13",
@@ -641,7 +734,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Which OSD has abnormal latency?",
                           "Investigate latency metrics.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Find slow disk."),
 
         # ── Additional scenarios from YAML benchmark (S04–S50) ────────
 
@@ -657,7 +751,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "We're seeing clock skew alerts—what nodes are drifting and what should I do?",
                           "Diagnose the clock skew warning and propose remediation steps.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Fix time issues."),
 
         # S06 – OSD down recovery
         ReactTestCase("adv_rr15",
@@ -671,7 +766,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Which OSD is down and what's the recommended sequence to recover it?",
                           "Help me bring the cluster back to normal after an OSD failure.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Fix the OSD problem."),
 
         # S07 – PGs degraded / undersized
         ReactTestCase("adv_rr16",
@@ -685,7 +781,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Why are PGs degraded and what do I do next?",
                           "Give me a workflow to restore PGs to active+clean.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Make PGs clean."),
 
         # S08 – Stuck PGs (inactive/peering)
         ReactTestCase("adv_rr17",
@@ -699,7 +796,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Some PGs are stuck—tell me why and how to unstick them.",
                           "Investigate stuck PGs and outline concrete commands to resolve.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Unstick PGs."),
 
         # S09 – Pool misconfiguration audit
         ReactTestCase("adv_rr18",
@@ -713,7 +811,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Check pool configs for problems and recommend changes.",
                           "Audit pools for risky or inconsistent settings.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Check configuration."),
 
         # S14 – Adjust recovery/backfill tunables (simple: direct config set)
         ReactTestCase("adv_rs01",
@@ -727,7 +826,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Recovery is hurting performance—adjust recovery settings to be less aggressive.",
                           "Throttle recovery/backfill to protect client IO.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Make it faster but not too slow."),
 
         # S16 – Add OSD
         ReactTestCase("adv_rr19",
@@ -741,7 +841,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Provision a new OSD on osd-node5 and confirm it's in/up.",
                           "Add storage capacity by adding a disk as OSD on node 5.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Add storage."),
 
         # S17 – Set CRUSH rules / device class
         ReactTestCase("adv_rr20",
@@ -755,7 +856,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Place this pool on SSD OSDs only—set up the right crush rule.",
                           "I want an SSD-only pool; configure it correctly.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Use fast disks."),
 
         # S22 – MGR failover / manager down
         ReactTestCase("adv_rr21",
@@ -770,7 +872,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "MGR seems down—confirm failover and bring it back.",
                           "Diagnose the manager service status and recover it.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Fix Ceph manager."),
 
         # S23 – Network partition symptoms
         ReactTestCase("adv_rr22",
@@ -785,7 +888,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Ceph is unstable—check if network issues are causing OSD flaps.",
                           "Diagnose possible network partition and list evidence.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Network is bad; fix Ceph."),
 
         # S24 – Recovery too slow
         ReactTestCase("adv_rr23",
@@ -799,7 +903,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Why is backfill slow? Provide metrics and tuning steps.",
                           "Help speed up recovery while keeping client IO acceptable.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Make recovery faster."),
 
         # S33 – Increase pg_num (simple: direct pool param set)
         ReactTestCase("adv_rs02",
@@ -812,7 +917,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Scale up PG count for datapool to 256.",
                           "Adjust pg_num to improve distribution.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Improve PG layout."),
 
         # S34 – Autoscaler recommendation review
         ReactTestCase("adv_rr24",
@@ -825,7 +931,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "What does the autoscaler suggest? Apply only safe adjustments.",
                           "Check autoscaler hints and update PGs if appropriate.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Follow autoscaler."),
 
         # S36 – Schedule deep scrub (simple: direct scrub command)
         ReactTestCase("adv_rs03",
@@ -838,7 +945,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Run deep scrub on datapool tonight.",
                           "Trigger deep scrub safely.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Check data integrity."),
 
         # S44 – Adjust osd_max_backfills (simple: direct config set)
         ReactTestCase("adv_rs04",
@@ -851,7 +959,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Tune osd_max_backfills safely.",
                           "Adjust backfill concurrency.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Make recovery faster."),
 
         # S45 – Add a new MON
         ReactTestCase("adv_rr25",
@@ -864,7 +973,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Deploy additional MON and verify quorum.",
                           "Scale monitor cluster.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Add monitor."),
 
         # S46 – Remove old MON safely
         ReactTestCase("adv_rr26",
@@ -877,7 +987,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Decommission mon2.",
                           "Take mon2 out of service.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Remove monitor."),
 
         # S48 – Add MDS for CephFS
         ReactTestCase("adv_rr27",
@@ -890,7 +1001,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Enable standby MDS.",
                           "Improve CephFS availability.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Improve filesystem."),
 
         # S49 – Diagnose MDS cache pressure
         ReactTestCase("adv_rr28",
@@ -904,7 +1016,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Investigate MDS memory pressure.",
                           "Fix CephFS cache warning.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Filesystem slow."),
 
         # ── Missing S-scenarios from YAML benchmark ───────────────────
 
@@ -919,7 +1032,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Make a pool benchpool (replicated, 3 replicas, 128 PGs).",
                           "Please create benchpool with replication=3, PGs=128.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Create a pool for my workload."),
 
         # S12 – Change pool replication (increase)
         ReactTestCase("adv_rr30",
@@ -933,7 +1047,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Bump benchpool size to 3 replicas safely.",
                           "Raise replication on benchpool—what commands and what to watch?",
-                      ]),
+                      ],
+                      ambiguous_prompt="Make the pool more reliable."),
 
         # S13 – Change pool replication (decrease)
         ReactTestCase("adv_rr31",
@@ -947,7 +1062,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Reduce replicas on benchpool to 2—what's the correct procedure?",
                           "Lower replication for benchpool and tell me what risks/changes happen.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Reduce storage overhead."),
 
         # S15 – Mark OSD out / in
         ReactTestCase("adv_rr32",
@@ -960,7 +1076,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "I need to take OSD 12 offline—what's the correct sequence?",
                           "Prepare OSD.12 for maintenance (out, wait, verify).",
-                      ]),
+                      ],
+                      ambiguous_prompt="Take OSD 12 offline."),
 
         # S18 – Enable CephFS / create filesystem
         ReactTestCase("adv_rr33",
@@ -973,7 +1090,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Set up CephFS (myfs) and show how to mount it.",
                           "Enable CephFS and provide commands to mount on client.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Make a filesystem."),
 
         # S26 – Create least-privilege client key
         ReactTestCase("adv_rr34",
@@ -987,7 +1105,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Make a key that can RW only benchpool.",
                           "Generate a least-privilege client for benchpool access.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Create an access key."),
 
         # S28 – Enable dashboard user
         ReactTestCase("adv_rr35",
@@ -1000,7 +1119,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Enable dashboard and add user ops.",
                           "Set up Ceph dashboard login for ops.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Enable UI."),
 
         # S29 – Modify CRUSH weight for imbalance correction
         ReactTestCase("adv_rr36",
@@ -1014,7 +1134,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Adjust OSD.14's CRUSH weight to relieve imbalance.",
                           "Lower OSD.14's weight to redistribute data.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Fix imbalance."),
 
         # S30 – Move host to different rack in CRUSH map
         ReactTestCase("adv_rr37",
@@ -1027,7 +1148,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Update CRUSH so osd-node7 belongs to rack2.",
                           "Reassign osd-node7 to a new rack.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Change topology."),
 
         # S31 – Validate failure domain settings
         ReactTestCase("adv_rr38",
@@ -1041,7 +1163,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Check if replicas are placed on distinct hosts.",
                           "Audit CRUSH rules for failure domain correctness.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Check redundancy."),
 
         # S35 removed: adv_rr39 was near-duplicate of adv_rr17 (stuck PGs)
 
@@ -1056,7 +1179,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Fix inconsistent PG 1.a.",
                           "Resolve integrity issue for PG 1.a.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Fix data issue."),
 
         # S38 – Enable periodic scrub policy
         ReactTestCase("adv_rs06",
@@ -1069,7 +1193,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Configure weekly scrub.",
                           "Set scrub schedule.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Improve data reliability."),
 
         # S39 – Expand cluster capacity
         ReactTestCase("adv_rr40",
@@ -1082,7 +1207,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Scale out by adding 2 nodes.",
                           "Increase capacity with new OSD nodes.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Add more storage."),
 
         # S42 – Enable Prometheus exporter
         ReactTestCase("adv_rs07",
@@ -1095,7 +1221,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Turn on Prometheus metrics.",
                           "Expose Ceph metrics via Prometheus.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Enable monitoring."),
 
         # S47 – Restart failed daemon
         ReactTestCase("adv_rr41",
@@ -1108,7 +1235,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Restart OSD 18.",
                           "Bring OSD 18 back online.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Restart service."),
 
         # S50 – Adjust CephFS max file size
         ReactTestCase("adv_rs08",
@@ -1121,7 +1249,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       prompt_variants=[
                           "Set file size limit.",
                           "Tune CephFS limits.",
-                      ]),
+                      ],
+                      ambiguous_prompt="Change file limit."),
 
         # ── Additional simple-mode cases for class balance ─────────────
         ReactTestCase("rs09", "list all authentication keys and permissions",
@@ -1306,6 +1435,7 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="health_diagnosis",
                       prompt_variants=[
                           "What is the current health status?",
+                          "Tell me if the cluster is healthy.",
                       ]),
         ReactTestCase("rs29", "show me any active health warnings",
                       ExpectedMode.SIMPLE, "Direct health warning query",
@@ -1314,6 +1444,7 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="health_diagnosis",
                       prompt_variants=[
                           "Are there any health checks firing?",
+                          "List active ceph warnings.",
                       ]),
 
         # performance_diagnosis / SIMPLE (was 1, need 3)
@@ -1324,6 +1455,7 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="performance_diagnosis",
                       prompt_variants=[
                           "Show me the mean OSD apply latency.",
+                          "What is the average apply latency for OSDs?",
                       ]),
         ReactTestCase("rs31", "show me the cluster throughput metrics",
                       ExpectedMode.SIMPLE, "Direct performance stats",
@@ -1332,6 +1464,7 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="performance_diagnosis",
                       prompt_variants=[
                           "Display current read and write throughput.",
+                          "Show cluster IO throughput statistics.",
                       ]),
 
         # auth_security / SIMPLE (was 1, need 3)
@@ -1342,6 +1475,7 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="auth_security",
                       prompt_variants=[
                           "What is client.admin's key?",
+                          "Print the auth key for client.admin.",
                       ]),
         ReactTestCase("rs33", "list all Ceph auth entities and their caps",
                       ExpectedMode.SIMPLE, "Direct auth enumeration",
@@ -1350,6 +1484,7 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       category="auth_security",
                       prompt_variants=[
                           "Show me all authentication entries.",
+                          "Dump all auth entities and caps.",
                       ]),
     ]
 

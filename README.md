@@ -347,7 +347,7 @@ Shows:
 
 ## 🔬 Academic Research Context
 
-This system (CephSem) is a research prototype targeting the **CHEOPS Workshop @ EuroSys 2026**. It explores the integration of autonomous LLM agents with distributed storage systems.
+This system (CephSem) is a research prototype targeting **HotStorage 2026**. It explores the integration of autonomous LLM agents with distributed storage systems.
 
 ### Research Questions
 
@@ -506,7 +506,7 @@ If you use this work in academic research, please cite:
 @inproceedings{cephsem2026,
   title     = {CephSem: An Autonomous LLM Agent for Semantic Ceph Cluster Management},
   author    = {Vladislav Esaulov},
-  booktitle = {CHEOPS Workshop at EuroSys},
+  booktitle = {HotStorage 2026},
   year      = {2026},
   note      = {Research prototype — autonomous agent for distributed storage management}
 }
@@ -576,7 +576,7 @@ Suitable for:
 - Storage systems and cluster management papers
 - Human-agent interaction studies
 - Safety and trust in autonomous infrastructure
-- CHEOPS, EuroSys, SOSP, OSDI, ATC venues
+- HotStorage, EuroSys, SOSP, OSDI, ATC venues
 
 ---
 

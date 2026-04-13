@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run CHEOPS evaluation for multiple models with 5 runs each
+# Run HotStorage evaluation for multiple models with 5 runs each
 # This script will continue running even if the laptop goes to sleep
 
 MODELS=(
@@ -11,7 +11,7 @@ MODELS=(
 )
 
 echo "========================================"
-echo "Starting CHEOPS Multi-Model Evaluation"
+echo "Starting HotStorage Multi-Model Evaluation"
 echo "========================================"
 echo "Models: ${MODELS[@]}"
 echo "Runs per model: 5"

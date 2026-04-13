@@ -206,14 +206,22 @@ Respond ONLY with a JSON object in this exact format:
                     attempt + 1, _FC_MAX_RETRIES + 1,
                     content[:200] if content else "<empty>",
                 )
-                # On retry, nudge the model with an explicit correction message
-                messages.append({"role": "assistant", "content": content or ""})
+                # On retry, use a slim standalone prompt that doesn't
+                # overwhelm the model with the full tool list (~5000 tokens).
+                # The model already knows Ceph tool names from its training;
+                # the full list is only needed for precision on the first try.
+                messages = []
+                if system:
+                    messages.append({"role": "system", "content": system})
                 messages.append({
                     "role": "user",
                     "content": (
-                        "Your previous response was not valid JSON. "
-                        "Please respond with ONLY a JSON object like: "
-                        '{"function": "...", "parameters": {...}, "reasoning": "..."}'
+                        "Determine the best function to call for this Ceph "
+                        "cluster management request.\n"
+                        f"Request: {prompt}\n\n"
+                        "Respond ONLY with a JSON object:\n"
+                        '{"function": "function_name", "parameters": {}, '
+                        '"reasoning": "brief explanation"}'
                     ),
                 })
 
