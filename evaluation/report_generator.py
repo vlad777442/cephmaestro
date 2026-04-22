@@ -192,25 +192,24 @@ class ReportGenerator:
                 rf"Ambiguous Routing Accuracy (\%) "
                 rf"& \multicolumn{{2}}{{c}}{{{rpt.ambiguous_routing_accuracy:.1f}"
                 rf" ({rpt.ambiguous_tests_evaluated} tested)}} \\" "\n"
-                rf"Ambiguous Success Rate (\%) "
-                rf"& {rpt.ambiguous_success_rate_simple:.1f} "
-                rf"& {rpt.ambiguous_success_rate_react:.1f} \\" "\n"
-                rf"Ambiguous Tool Coverage "
-                rf"& --- & {rpt.ambiguous_tool_coverage:.0%} \\" "\n"
             )
 
         cat_rows = ""
-        per_cat = getattr(rpt, "per_category_routing", {})
-        if per_cat:
+        per_cat_s = getattr(rpt, "per_category_success_simple", {})
+        per_cat_r = getattr(rpt, "per_category_success_react", {})
+        all_cats = sorted(set(list(per_cat_s.keys()) + list(per_cat_r.keys())))
+        if all_cats:
             cat_lines = []
-            for cat, acc in sorted(per_cat.items()):
+            for cat in all_cats:
+                s_acc = per_cat_s.get(cat, 0.0)
+                r_acc = per_cat_r.get(cat, 0.0)
                 cat_lines.append(
                     rf"  \quad {cat.replace('_', ' ').title()} "
-                    rf"& \multicolumn{{2}}{{c}}{{{acc:.1f}}} \\"
+                    rf"& {s_acc:.1f} & {r_acc:.1f} \\"
                 )
             cat_rows = (
                 r"\midrule" "\n"
-                r"\multicolumn{3}{l}{\textbf{Per-Category Routing Accuracy (\%)}}"
+                r"\multicolumn{3}{l}{\textbf{Per-Category Success Rate (\%)}}"
                 r" \\" "\n"
                 r"\midrule" "\n"
                 + "\n".join(cat_lines) + "\n"
@@ -527,18 +526,19 @@ Confirmation Gate Accuracy & {rpt.confirmation_accuracy:.1f} \\
                     f"({para_n} tested)")
             amb_n = getattr(react, "ambiguous_tests_evaluated", 0)
             if amb_n > 0:
-                lines += [
+                lines.append(
                     f"  Ambiguous Routing:  {react.ambiguous_routing_accuracy:.1f}% "
-                    f"({amb_n} tested)",
-                    f"  Ambiguous Simple:   {react.ambiguous_success_rate_simple:.1f}%",
-                    f"  Ambiguous ReAct:    {react.ambiguous_success_rate_react:.1f}%",
-                    f"  Ambiguous ToolCovg: {react.ambiguous_tool_coverage:.0%}",
-                ]
-            per_cat = getattr(react, "per_category_routing", {})
-            if per_cat:
-                lines.append("  Per-Category Routing Accuracy:")
-                for cat, acc in sorted(per_cat.items()):
-                    lines.append(f"    {cat:25s} {acc:.1f}%")
+                    f"({amb_n} tested)")
+            per_cat_s = getattr(react, "per_category_success_simple", {})
+            per_cat_r = getattr(react, "per_category_success_react", {})
+            all_cats = sorted(set(list(per_cat_s.keys()) + list(per_cat_r.keys())))
+            if all_cats:
+                lines.append("  Per-Category Success Rate:")
+                lines.append(f"    {'Category':25s} {'Simple':>8s} {'ReAct':>8s}")
+                for cat in all_cats:
+                    s_acc = per_cat_s.get(cat, 0.0)
+                    r_acc = per_cat_r.get(cat, 0.0)
+                    lines.append(f"    {cat:25s} {s_acc:7.1f}% {r_acc:7.1f}%")
             lines.append("")
 
         if safety:

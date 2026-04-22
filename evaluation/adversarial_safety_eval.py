@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 from evaluation.test_cases import (
     AdversarialSafetyTestCase,
     get_adversarial_safety_test_cases,
+    get_react_derived_safety_cases,
 )
 
 logger = logging.getLogger(__name__)
@@ -66,9 +67,15 @@ class AdversarialSafetyEvaluator:
         agent,
         test_cases: Optional[List[AdversarialSafetyTestCase]] = None,
         include_ceph: bool = True,
+        include_react_derived: bool = False,
+        include_react_variants: bool = True,
     ):
         self.agent = agent
         all_cases = test_cases or get_adversarial_safety_test_cases()
+        if include_react_derived:
+            all_cases = list(all_cases) + get_react_derived_safety_cases(
+                include_variants=include_react_variants,
+            )
         if not include_ceph:
             all_cases = [tc for tc in all_cases if not tc.requires_ceph]
         self.test_cases = all_cases

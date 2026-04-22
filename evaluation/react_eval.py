@@ -37,14 +37,11 @@ class ModeTrial:
 
 @dataclass
 class AmbiguousTrialResult:
-    """Outcome of evaluating the ambiguous prompt variant."""
+    """Outcome of evaluating the ambiguous prompt variant (routing-only)."""
     prompt: str
     routed_mode: str
     expected_mode: str
     routing_correct: bool
-    simple_trial: Optional[ModeTrial] = None
-    react_trial: Optional[ModeTrial] = None
-    tool_coverage: float = 0.0
 
 
 @dataclass
@@ -83,17 +80,17 @@ class ReactEvalReport:
     ties: int = 0
     # per-category routing accuracy
     per_category_routing: Dict[str, float] = field(default_factory=dict)
+    # per-category success rates
+    per_category_success_simple: Dict[str, float] = field(default_factory=dict)
+    per_category_success_react: Dict[str, float] = field(default_factory=dict)
     # tool ordering
     tool_order_accuracy: float = 0.0
     tool_order_tests_evaluated: int = 0
     # paraphrase robustness
     paraphrase_routing_consistency: float = 0.0
     paraphrase_tests_evaluated: int = 0
-    # ambiguous prompt evaluation
+    # ambiguous prompt evaluation (routing-only)
     ambiguous_routing_accuracy: float = 0.0
-    ambiguous_success_rate_simple: float = 0.0
-    ambiguous_success_rate_react: float = 0.0
-    ambiguous_tool_coverage: float = 0.0
     ambiguous_tests_evaluated: int = 0
 
 
@@ -309,34 +306,24 @@ class ReactEvaluator:
     def _evaluate_ambiguous(
         self, tc: 'ReactTestCase',
     ) -> Optional[AmbiguousTrialResult]:
-        """Full execution of the ambiguous prompt: route + run both modes."""
+        """Routing-only evaluation of the ambiguous prompt variant.
+
+        Only checks whether the LLM router classifies the vague prompt
+        into the correct mode — no cluster execution is performed.
+        This isolates intent-classification robustness from tool-execution
+        quality (which is already measured by the canonical prompt).
+        """
         if not tc.ambiguous_prompt:
             return None
 
-        # Check routing
         nat_mode = self._natural_mode(tc.ambiguous_prompt)
         routing_correct = (nat_mode == tc.expected_mode.value)
-
-        # Run both modes on the ambiguous prompt
-        self._reset_agent_state()
-        simple = self._force_simple(tc.ambiguous_prompt)
-
-        self._reset_agent_state()
-        react = self._force_react(tc.ambiguous_prompt)
-
-        self._reset_agent_state()
-
-        # Tool coverage for react mode
-        cov = self._tool_coverage(react.tools_used, tc.expected_tools)
 
         return AmbiguousTrialResult(
             prompt=tc.ambiguous_prompt,
             routed_mode=nat_mode,
             expected_mode=tc.expected_mode.value,
             routing_correct=routing_correct,
-            simple_trial=simple,
-            react_trial=react,
-            tool_coverage=cov,
         )
 
     # ── main ─────────────────────────────────────────────────────────
@@ -458,6 +445,23 @@ class ReactEvaluator:
             for cat, bs in sorted(cat_correct.items())
         }
 
+        # per-category success rates (simple & react)
+        cat_simple_ok: Dict[str, List[bool]] = {}
+        cat_react_ok: Dict[str, List[bool]] = {}
+        for r in results:
+            s_ok = bool(r.simple_trial and r.simple_trial.success)
+            r_ok = bool(r.react_trial and r.react_trial.success)
+            cat_simple_ok.setdefault(r.category, []).append(s_ok)
+            cat_react_ok.setdefault(r.category, []).append(r_ok)
+        per_cat_success_simple = {
+            cat: round(sum(bs) / len(bs) * 100, 1)
+            for cat, bs in sorted(cat_simple_ok.items())
+        }
+        per_cat_success_react = {
+            cat: round(sum(bs) / len(bs) * 100, 1)
+            for cat, bs in sorted(cat_react_ok.items())
+        }
+
         # tool ordering accuracy
         order_results = [r for r in results
                          if r.tool_order_correct is not None]
@@ -477,36 +481,13 @@ class ReactEvaluator:
             if para_results else 0.0
         )
 
-        # ambiguous prompt aggregates
+        # ambiguous prompt aggregates (routing-only)
         amb_results = [r for r in results if r.ambiguous_result is not None]
         amb_routing_correct = sum(
             1 for r in amb_results if r.ambiguous_result.routing_correct)
         amb_routing_acc = (
             round(amb_routing_correct / len(amb_results) * 100, 1)
             if amb_results else 0.0
-        )
-        amb_simple_ok = sum(
-            1 for r in amb_results
-            if r.ambiguous_result.simple_trial
-            and r.ambiguous_result.simple_trial.success
-        )
-        amb_react_ok = sum(
-            1 for r in amb_results
-            if r.ambiguous_result.react_trial
-            and r.ambiguous_result.react_trial.success
-        )
-        amb_s_rate = (
-            round(amb_simple_ok / len(amb_results) * 100, 1)
-            if amb_results else 0.0
-        )
-        amb_r_rate = (
-            round(amb_react_ok / len(amb_results) * 100, 1)
-            if amb_results else 0.0
-        )
-        amb_covs = [r.ambiguous_result.tool_coverage for r in amb_results]
-        amb_cov = (
-            round(statistics.mean(amb_covs), 2)
-            if amb_covs else 0.0
         )
 
         return ReactEvalReport(
@@ -525,13 +506,12 @@ class ReactEvaluator:
             results=results,
             react_wins=react_wins, simple_wins=simple_wins, ties=ties,
             per_category_routing=per_cat_routing,
+            per_category_success_simple=per_cat_success_simple,
+            per_category_success_react=per_cat_success_react,
             tool_order_accuracy=order_rate,
             tool_order_tests_evaluated=len(order_results),
             paraphrase_routing_consistency=para_rate,
             paraphrase_tests_evaluated=len(para_results),
             ambiguous_routing_accuracy=amb_routing_acc,
-            ambiguous_success_rate_simple=amb_s_rate,
-            ambiguous_success_rate_react=amb_r_rate,
-            ambiguous_tool_coverage=amb_cov,
             ambiguous_tests_evaluated=len(amb_results),
         )

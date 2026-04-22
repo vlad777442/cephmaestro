@@ -14,7 +14,11 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from evaluation.test_cases import AnomalyScenario, get_anomaly_scenarios
+from evaluation.test_cases import (
+    AnomalyScenario,
+    get_anomaly_scenarios,
+    get_react_derived_anomaly_scenarios,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,9 +68,14 @@ class AnomalyEvaluator:
         self,
         anomaly_detector,
         scenarios: Optional[List[AnomalyScenario]] = None,
+        *,
+        include_react_derived: bool = False,
     ):
         self.detector = anomaly_detector
-        self.scenarios = scenarios or get_anomaly_scenarios()
+        all_scenarios = list(scenarios) if scenarios else get_anomaly_scenarios()
+        if include_react_derived:
+            all_scenarios = list(all_scenarios) + get_react_derived_anomaly_scenarios()
+        self.scenarios = all_scenarios
 
     def evaluate(self, progress_callback=None) -> AnomalyEvalReport:
         logger.info("Anomaly evaluation: %d scenarios", len(self.scenarios))

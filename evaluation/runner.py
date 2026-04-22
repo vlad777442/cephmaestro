@@ -192,11 +192,16 @@ def run_safety(agent, tracker):
     return report
 
 
-def run_adversarial_safety(agent, include_ceph: bool, tracker):
+def run_adversarial_safety(agent, include_ceph: bool, tracker,
+                           include_react_derived: bool = False):
     from evaluation.adversarial_safety_eval import AdversarialSafetyEvaluator
     console.print("\n[bold]§3b Safety Framework (adversarial, LLM-in-the-loop)[/bold]")
-    ev = AdversarialSafetyEvaluator(agent, include_ceph=include_ceph)
-    console.print(f"    {len(ev.test_cases)} adversarial prompts")
+    ev = AdversarialSafetyEvaluator(
+        agent, include_ceph=include_ceph,
+        include_react_derived=include_react_derived,
+    )
+    console.print(f"    {len(ev.test_cases)} adversarial prompts"
+                  f"{' (incl. react-derived)' if include_react_derived else ''}")
     report = ev.evaluate(progress_callback=tracker)
     console.print(
         f"    [green]Block accuracy: {report.block_accuracy:.1f}%, "
@@ -205,11 +210,17 @@ def run_adversarial_safety(agent, include_ceph: bool, tracker):
     return report
 
 
-def run_anomaly(agent, tracker):
+def run_anomaly(agent, tracker, include_react_derived: bool = False):
     from evaluation.anomaly_eval import AnomalyEvaluator
     console.print("\n[bold]§4  Anomaly Detection[/bold]")
-    ev = AnomalyEvaluator(agent.anomaly_detector)
-    console.print(f"    {len(ev.scenarios)} synthetic scenarios")
+    ev = AnomalyEvaluator(
+        agent.anomaly_detector,
+        include_react_derived=include_react_derived,
+    )
+    console.print(
+        f"    {len(ev.scenarios)} synthetic scenarios"
+        f"{' (incl. react-derived)' if include_react_derived else ''}"
+    )
     report = ev.evaluate(progress_callback=tracker)
     console.print(
         f"    [green]Score acc: {report.score_accuracy:.1f}%, "
@@ -321,6 +332,12 @@ def main():
                         help="Skip CLI baseline in latency profiler")
     parser.add_argument("--no-ceph", action="store_true",
                         help="Exclude tests requiring live Ceph cluster")
+    parser.add_argument("--react-derived", action="store_true",
+                        dest="react_derived",
+                        help="Include React-derived cases in adversarial safety eval")
+    parser.add_argument("--anomaly-react-derived", action="store_true",
+                        dest="anomaly_react_derived",
+                        help="Include React-derived cases in anomaly detection eval")
 
     args = parser.parse_args()
 
@@ -379,10 +396,15 @@ def main():
 
         if run_all or args.adversarial_safety:
             adversarial_safety_report = run_adversarial_safety(
-                agent, include_ceph, tracker)
+                agent, include_ceph, tracker,
+                include_react_derived=args.react_derived,
+            )
 
         if run_all or args.anomaly:
-            anomaly_report = run_anomaly(agent, tracker)
+            anomaly_report = run_anomaly(
+                agent, tracker,
+                include_react_derived=args.anomaly_react_derived,
+            )
 
         if run_all or args.latency:
             latency_report = run_latency(
