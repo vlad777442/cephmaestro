@@ -123,12 +123,6 @@ Proactive monitoring with configurable thresholds:
 │  - RADOS Client     - Content Processor      │
 │  - Embeddings       - Vector Store           │
 │  - RAG System       - Indexer / Searcher     │
-└──────────────────────┬───────────────────────┘
-                       │
-┌──────────────────────┴───────────────────────┐
-│              Storage Backend                  │
-│  - Ceph/RADOS (objects + xattr embeddings)   │
-│  - ChromaDB (vector search)                  │
 └──────────────────────────────────────────────┘
 ```
 
@@ -147,7 +141,7 @@ Proactive monitoring with configurable thresholds:
 - `rados_client.py`: Interface to Ceph RADOS for object operations
 - `embedding_generator.py`: Vector embeddings using sentence-transformers or OpenAI
 - `content_processor.py`: Text extraction and preprocessing
-- `vector_store.py`: ChromaDB interface for vector similarity search
+- `rados_vector_store.py`: Vector similarity search via RADOS xattr embeddings
 - `rag_system.py`: Retrieval-augmented generation from Ceph docs
 
 **Services Layer** (orchestration):
@@ -156,7 +150,7 @@ Proactive monitoring with configurable thresholds:
 - `searcher.py`: Natural language search and similarity queries
 - `watcher.py`: Pool monitoring with auto-indexing
 
-## 📋 Data Schema
+<!-- ## 📋 Data Schema
 
 ```python
 ObjectMetadata:
@@ -178,7 +172,7 @@ ObjectMetadata:
   - tags: List[str]
   - is_chunked: bool           # For large files
   - metadata: Dict             # Custom fields
-```
+``` -->
 
 ## 🚀 Installation
 
@@ -517,7 +511,6 @@ If you use this work in academic research, please cite:
 - **LSFS**: LLM-based Semantic File System concepts
 - **Ceph**: https://docs.ceph.com/
 - **Sentence Transformers**: https://www.sbert.net/
-- **ChromaDB**: https://docs.trychroma.com/
 
 ## 🐛 Troubleshooting
 

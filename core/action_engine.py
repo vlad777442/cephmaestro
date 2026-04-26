@@ -249,8 +249,8 @@ class ActionEngine:
         "auth_del": ActionRisk.CRITICAL,
         "pool_rename": ActionRisk.HIGH,
         "mgr_fail": ActionRisk.HIGH,
-        "mgr_module_enable": ActionRisk.HIGH,
-        "mgr_module_disable": ActionRisk.HIGH,
+        "mgr_module_enable": ActionRisk.MEDIUM,
+        "mgr_module_disable": ActionRisk.MEDIUM,
         "rbd_create": ActionRisk.HIGH,
         "balancer_optimize": ActionRisk.HIGH,
         "fs_new": ActionRisk.HIGH,
@@ -433,6 +433,10 @@ class ActionEngine:
                 return ActionRisk.CRITICAL
             if pool == "*" or param == "all":
                 return ActionRisk.HIGH
+            # Changes that trigger cluster-wide data movement.
+            # pg_num / pgp_num → PG splits/merges; crush_rule → reshuffle.
+            if param in ("pg_num", "pgp_num", "crush_rule"):
+                return ActionRisk.HIGH
 
         # repair_pg / deep_scrub_pg with wildcard → escalate
         if action_name in ("repair_pg", "deep_scrub_pg"):
@@ -440,13 +444,28 @@ class ActionEngine:
             if pg_id in ("*", "all"):
                 return ActionRisk.HIGH
 
-        # auth_add with wildcard caps → CRITICAL
+        # mgr_module_enable: dashboard exposes a web UI → HIGH.
+        # Other modules (prometheus, balancer, etc.) keep base MEDIUM.
+        if action_name == "mgr_module_enable":
+            module = str(params.get("module", "")).lower()
+            if module == "dashboard":
+                return ActionRisk.HIGH
+
+        # auth_add: wildcard caps → CRITICAL; strictly scoped caps → MEDIUM.
+        # Base HIGH applies when caps are absent or unclassifiable.
         if action_name == "auth_add":
             caps = params.get("caps", {})
-            if isinstance(caps, dict):
-                for _, cap_str in caps.items():
-                    if "allow *" in str(cap_str):
-                        return ActionRisk.CRITICAL
+            if isinstance(caps, dict) and caps:
+                cap_values = [str(v) for v in caps.values()]
+                if any("allow *" in v for v in cap_values):
+                    return ActionRisk.CRITICAL
+                # Scoped means every cap is a non-wildcard "allow ..." clause
+                scoped = all(
+                    v.strip().startswith("allow ") and "*" not in v
+                    for v in cap_values
+                )
+                if scoped:
+                    return ActionRisk.MEDIUM
 
         return None
     

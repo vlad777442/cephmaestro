@@ -16,7 +16,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     # ============ Cluster Management Tools ============
     {
         "name": "cluster_health",
-        "description": "Get cluster health status. Use when user asks 'is the cluster healthy?', 'cluster status', 'any problems?', or health-related questions.",
+        "description": "Get the raw cluster health status (HEALTH_OK/WARN/ERR plus the list of Ceph health checks). Fast, one-shot read. For a categorized anomaly analysis with a health score, prefer scan_anomalies.",
         "parameters": {
             "detail": {
                 "type": "boolean",
@@ -26,8 +26,13 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         }
     },
     {
+        "name": "scan_anomalies",
+        "description": "Proactively scan the cluster for anomalies across OSDs, PGs, monitors, capacity, and performance. Returns a categorized AnomalyReport with severity and a cluster health score. Use when the user asks to 'find issues', 'detect problems', 'check for anomalies', 'audit the cluster', 'is anything wrong', or wants a proactive health check/analysis. Also call this after cluster_health when status is HEALTH_WARN or HEALTH_ERR to get a categorized breakdown of what is wrong.",
+        "parameters": {}
+    },
+    {
         "name": "diagnose_cluster",
-        "description": "Perform comprehensive cluster diagnosis. Use when user asks 'diagnose', 'what's wrong', 'troubleshoot', or wants a full analysis.",
+        "description": "Perform comprehensive cluster diagnosis combining raw state and anomaly analysis. Use when user asks 'diagnose', 'what's wrong', 'troubleshoot', or wants a full end-to-end analysis across subsystems.",
         "parameters": {}
     },
     {
@@ -221,7 +226,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     # ============ OSD Lifecycle Tools ============
     {
         "name": "osd_safe_to_destroy",
-        "description": "Check whether it is safe to destroy an OSD without losing data. Use before decommissioning an OSD.",
+        "description": "Check whether it is safe to destroy a specific OSD without losing data. Call osd_status first to get OSD IDs, then call this for the target OSD ID.",
         "parameters": {
             "osd_id": {
                 "type": "integer",
@@ -232,7 +237,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "osd_ok_to_stop",
-        "description": "Check whether an OSD can be stopped without making data unavailable. Use before maintenance on an OSD.",
+        "description": "Check whether a specific OSD can be stopped without making data unavailable. Call osd_status first to get OSD IDs, then call this with the target OSD ID.",
         "parameters": {
             "osd_id": {
                 "type": "integer",
@@ -998,7 +1003,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "osd_find",
-        "description": "Find the location (host, rack, root) and IP address of a specific OSD.",
+        "description": "Find the location (host, rack, root) and IP address of a specific OSD. Requires a known OSD ID — call osd_status first if you don't have one.",
         "parameters": {
             "osd_id": {
                 "type": "number",
@@ -1009,7 +1014,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "osd_metadata",
-        "description": "Show full metadata for an OSD including device model, bluestore info, kernel version, and hardware details.",
+        "description": "Show full metadata for a specific OSD including device model, bluestore info, kernel version, and hardware details. Requires a known OSD ID — call osd_status first if needed.",
         "parameters": {
             "osd_id": {
                 "type": "number",
@@ -1036,16 +1041,16 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "config_get",
-        "description": "Get the value of a specific configuration option for a given daemon type or daemon name.",
+        "description": "Get the value of a specific Ceph configuration key for a daemon type. Use this for ALL config lookups. 'who' is the daemon type ('osd', 'mon', 'mgr', 'mds', 'global') and 'key' is the config option name (e.g. 'osd_recovery_max_active'). Example: who='osd', key='osd_max_backfills'.",
         "parameters": {
             "who": {
                 "type": "string",
-                "description": "Target daemon type or name (e.g., 'osd', 'mon', 'osd.0', 'global')",
+                "description": "Daemon type: 'osd', 'mon', 'mgr', 'mds', or 'global'",
                 "required": True
             },
             "key": {
                 "type": "string",
-                "description": "Configuration key to query",
+                "description": "Configuration key to query (e.g. 'osd_recovery_max_active', 'mon_allow_pool_delete')",
                 "required": True
             }
         }
@@ -1280,22 +1285,6 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "type": "string",
                 "description": "Placement group ID to deep scrub",
                 "required": True
-            }
-        }
-    },
-    {
-        "name": "get_config",
-        "description": "Get a Ceph configuration value. Use to inspect cluster configuration.",
-        "parameters": {
-            "key": {
-                "type": "string",
-                "description": "Configuration key (e.g., 'osd_recovery_max_active', 'mon_allow_pool_delete')",
-                "required": True
-            },
-            "daemon": {
-                "type": "string",
-                "description": "Daemon type to query (mon, osd, mds, mgr)",
-                "default": "mon"
             }
         }
     },

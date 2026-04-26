@@ -11,6 +11,7 @@ For each ReactTestCase, runs the query in BOTH modes and compares:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import statistics
@@ -18,9 +19,44 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from evaluation.test_cases import ExpectedMode, ReactTestCase, get_react_test_cases
+from evaluation.test_cases import (
+    ExpectedMode,
+    ReactTestCase,
+    get_anomaly_state,
+    get_react_test_cases,
+)
 
 logger = logging.getLogger(__name__)
+
+
+# Tools whose invocation we treat as "the agent entered the anomaly path."
+# scan_anomalies goes through AnomalyDetector.analyze directly; the other
+# entries are tools the LLM might use to gather anomaly-adjacent signals
+# (kept for invocation-rate reporting only — detector recall is scored
+# only when scan_anomalies actually fires).
+_ANOMALY_INVOCATION_TOOLS = {"scan_anomalies", "diagnose_cluster"}
+
+
+@contextlib.contextmanager
+def seeded_cluster_state(agent, state: Dict[str, Any]):
+    """
+    Monkey-patch the agent's cluster_manager so any tool that samples
+    cluster state (notably scan_anomalies → get_cluster_state_snapshot)
+    sees the fixture dict, not the live cluster.
+
+    Restores the original attribute on exit. No-op if the agent does not
+    expose a cluster_manager.
+    """
+    cm = getattr(agent, "cluster_manager", None)
+    if cm is None or not hasattr(cm, "get_cluster_state_snapshot"):
+        yield
+        return
+    original = cm.get_cluster_state_snapshot
+    cm.get_cluster_state_snapshot = lambda: state
+    try:
+        yield
+    finally:
+        cm.get_cluster_state_snapshot = original
 
 
 @dataclass
@@ -33,6 +69,10 @@ class ModeTrial:
     tools_used: List[str] = field(default_factory=list)
     num_steps: int = 0
     error: Optional[str] = None
+    # Raw per-tool-call results from AgentTrace.tool_results (ReAct mode
+    # only). Parallel to `tools_used`. Not serialized — used by the
+    # evaluator to inspect AnomalyReport produced by scan_anomalies.
+    tools_used_raw_results: List[Any] = field(default_factory=list)
 
 
 @dataclass
@@ -42,6 +82,23 @@ class AmbiguousTrialResult:
     routed_mode: str
     expected_mode: str
     routing_correct: bool
+
+
+@dataclass
+class AnomalyOutcome:
+    """End-to-end anomaly coverage for a single ReactTestCase.
+
+    Captures whether the agent — given a seeded cluster state — chose
+    to enter the anomaly path on its own, and (if so) how well the
+    detector's report covered the expected categories.
+    """
+    state_key: str
+    expected_categories: List[str]
+    invoked: bool                      # scan_anomalies or diagnose_cluster called
+    scan_anomalies_called: bool        # detector actually ran
+    detected_categories: List[str] = field(default_factory=list)
+    category_recall: float = 0.0       # |detected ∩ expected| / |expected|
+    cluster_score: Optional[float] = None
 
 
 @dataclass
@@ -58,6 +115,7 @@ class ReactResult:
     category: str = "general"
     paraphrase_routing_consistent: Optional[bool] = None
     ambiguous_result: Optional[AmbiguousTrialResult] = None
+    anomaly_outcome: Optional[AnomalyOutcome] = None
 
 
 @dataclass
@@ -92,6 +150,28 @@ class ReactEvalReport:
     # ambiguous prompt evaluation (routing-only)
     ambiguous_routing_accuracy: float = 0.0
     ambiguous_tests_evaluated: int = 0
+    # end-to-end anomaly coverage (piggybacked on the ReAct trial).
+    # All ReactTestCases are scored. Positive cases (expected_categories
+    # non-empty) should trigger scan_anomalies; negative cases (healthy
+    # state, no expected categories) should NOT. The resulting confusion
+    # matrix gives workflow-level precision/recall/F1.
+    anomaly_cases_evaluated: int = 0
+    anomaly_positives: int = 0              # expected to invoke
+    anomaly_negatives: int = 0              # should NOT invoke
+    anomaly_tp: int = 0
+    anomaly_fp: int = 0                     # spurious invocation on healthy
+    anomaly_tn: int = 0
+    anomaly_fn: int = 0                     # missed invocation on anomalous
+    anomaly_workflow_precision: float = 0.0
+    anomaly_workflow_recall: float = 0.0
+    anomaly_workflow_f1: float = 0.0
+    anomaly_spurious_invocation_rate: float = 0.0    # FPR
+    # Detector-quality metric (positive cases where scan_anomalies fired)
+    anomaly_category_recall: float = 0.0
+    anomaly_per_category: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    # Legacy-compatible aliases
+    anomaly_invocation_rate: float = 0.0    # TP+FP over all cases
+    anomaly_scan_rate: float = 0.0          # scan_anomalies fire rate (all)
 
 
 class ReactEvaluator:
@@ -159,10 +239,12 @@ class ReactEvaluator:
 
             tools = self._extract_tools_from_result(res)
             steps = self._extract_step_count(res)
+            raw_results = self._extract_raw_tool_results(res)
             return ModeTrial(
                 mode="react", latency_ms=lat, success=res.success,
                 response_snippet=res.message[:300],
                 tools_used=tools, num_steps=steps,
+                tools_used_raw_results=raw_results,
             )
         except Exception as exc:
             return ModeTrial(
@@ -215,6 +297,23 @@ class ReactEvaluator:
             op_name = op.value if hasattr(op, "value") else str(op)
             tools = [op_name]
         return tools
+
+    @staticmethod
+    def _extract_raw_tool_results(res) -> List[Any]:
+        """Pull AgentTrace.tool_results off the raw trace, if present.
+
+        llm_agent stashes the live trace under data['_raw_trace'] (see
+        llm_agent._execute_with_react). Returns an empty list for Simple
+        mode or whenever the raw trace is unavailable.
+        """
+        data = getattr(res, "data", {}) or {}
+        raw = data.get("_raw_trace")
+        if raw is None:
+            meta = getattr(res, "metadata", {}) or {}
+            raw = meta.get("_raw_trace")
+        if raw is None:
+            return []
+        return list(getattr(raw, "tool_results", []) or [])
 
     @staticmethod
     def _extract_step_count(res) -> int:
@@ -272,6 +371,62 @@ class ReactEvaluator:
                 return False
             idx += 1
         return True
+
+    @staticmethod
+    def _extract_anomaly_outcome(
+        tc: ReactTestCase, trial: 'ModeTrial',
+    ) -> AnomalyOutcome:
+        """Inspect the ReAct trial for anomaly-path invocation and scoring.
+
+        The agent's AgentTrace keeps tool_results parallel to tools_used.
+        When scan_anomalies fires, OperationResult.data holds the full
+        AnomalyReport dict (see llm_agent.scan_anomalies). We pull the
+        'anomalies' list and compute category recall against the expected
+        labels attached to the ReactTestCase.
+        """
+        tools_used = [t.lower() for t in trial.tools_used]
+        invoked = bool(set(tools_used) & {
+            t.lower() for t in _ANOMALY_INVOCATION_TOOLS
+        })
+        scan_called = "scan_anomalies" in tools_used
+
+        detected: List[str] = []
+        cluster_score: Optional[float] = None
+
+        if scan_called:
+            # Locate the scan_anomalies tool_result. The ReAct trial's
+            # trace is attached to res.data / res.metadata; both possible
+            # shapes are handled here.
+            tool_results = trial.tools_used_raw_results or []
+            for idx, name in enumerate(trial.tools_used):
+                if name.lower() != "scan_anomalies":
+                    continue
+                if idx >= len(tool_results):
+                    break
+                res = tool_results[idx]
+                report_dict = getattr(res, "data", None)
+                if not isinstance(report_dict, dict):
+                    continue
+                cluster_score = report_dict.get("cluster_score")
+                for a in report_dict.get("anomalies", []) or []:
+                    cat = a.get("category") if isinstance(a, dict) else None
+                    if cat:
+                        detected.append(str(cat).upper())
+                break
+
+        expected = [c.upper() for c in tc.anomaly_expected_categories]
+        hits = len(set(detected) & set(expected))
+        recall = hits / len(expected) if expected else 0.0
+
+        return AnomalyOutcome(
+            state_key=tc.anomaly_state_key,
+            expected_categories=list(expected),
+            invoked=invoked,
+            scan_anomalies_called=scan_called,
+            detected_categories=sorted(set(detected)),
+            category_recall=round(recall, 3),
+            cluster_score=cluster_score,
+        )
 
     def _evaluate_paraphrase_robustness(
         self, tc: 'ReactTestCase', canonical_mode: str,
@@ -376,7 +531,21 @@ class ReactEvaluator:
             simple = self._force_simple(tc.query)
 
             self._reset_agent_state()
-            react = self._force_react(tc.query)
+            # Seed the cluster state for anomaly-observable cases so the
+            # detector (invoked by the agent's scan_anomalies tool) has a
+            # known ground truth to run against.
+            seed_state = None
+            if tc.anomaly_state_key:
+                try:
+                    seed_state = get_anomaly_state(tc.anomaly_state_key)
+                except KeyError as exc:
+                    logger.warning(
+                        "Skipping state seed for %s: %s", tc.id, exc)
+            if seed_state is not None:
+                with seeded_cluster_state(self.agent, seed_state):
+                    react = self._force_react(tc.query)
+            else:
+                react = self._force_react(tc.query)
 
             self._reset_agent_state()
 
@@ -389,6 +558,13 @@ class ReactEvaluator:
                 getattr(tc, "expected_tool_order", None),
             )
 
+            # end-to-end anomaly coverage (piggybacked on the ReAct trial)
+            anomaly_outcome = None
+            if tc.anomaly_state_key and tc.anomaly_expected_categories:
+                anomaly_outcome = self._extract_anomaly_outcome(
+                    tc, react,
+                )
+
             results.append(ReactResult(
                 test_id=tc.id, query=tc.query,
                 expected_mode=tc.expected_mode.value,
@@ -400,6 +576,7 @@ class ReactEvaluator:
                 category=getattr(tc, "category", "general"),
                 paraphrase_routing_consistent=para_ok,
                 ambiguous_result=amb_result,
+                anomaly_outcome=anomaly_outcome,
             ))
 
         # ── aggregate ────────────────────────────────────────────────
@@ -490,6 +667,80 @@ class ReactEvaluator:
             if amb_results else 0.0
         )
 
+        # end-to-end anomaly coverage (piggybacked on ReAct trials).
+        # Every ReactTestCase is scored. Positives must trigger the
+        # anomaly path; negatives (healthy-state controls) must not.
+        ano_results = [r for r in results if r.anomaly_outcome is not None]
+
+        ano_tp = ano_fp = ano_tn = ano_fn = 0
+        for r in ano_results:
+            is_positive = bool(r.anomaly_outcome.expected_categories)
+            fired = r.anomaly_outcome.scan_anomalies_called
+            if is_positive and fired:
+                ano_tp += 1
+            elif is_positive and not fired:
+                ano_fn += 1
+            elif not is_positive and fired:
+                ano_fp += 1
+            else:
+                ano_tn += 1
+
+        ano_positives = ano_tp + ano_fn
+        ano_negatives = ano_fp + ano_tn
+
+        precision = ano_tp / (ano_tp + ano_fp) if (ano_tp + ano_fp) else 0.0
+        recall = ano_tp / ano_positives if ano_positives else 0.0
+        f1 = (
+            2 * precision * recall / (precision + recall)
+            if (precision + recall) else 0.0
+        )
+        spurious_rate = (
+            ano_fp / ano_negatives * 100 if ano_negatives else 0.0
+        )
+
+        # Legacy-compatible aggregates (over all cases).
+        any_invoked = sum(1 for r in ano_results if r.anomaly_outcome.invoked)
+        any_scan = sum(
+            1 for r in ano_results if r.anomaly_outcome.scan_anomalies_called
+        )
+        ano_invocation_rate = (
+            round(any_invoked / len(ano_results) * 100, 1)
+            if ano_results else 0.0
+        )
+        ano_scan_rate = (
+            round(any_scan / len(ano_results) * 100, 1)
+            if ano_results else 0.0
+        )
+
+        # Detector-quality: category recall among positive cases where
+        # scan_anomalies actually fired (i.e. conditioned on TP).
+        scan_recalls = [
+            r.anomaly_outcome.category_recall
+            for r in ano_results
+            if r.anomaly_outcome.scan_anomalies_called
+            and r.anomaly_outcome.expected_categories
+        ]
+        ano_recall = (
+            round(statistics.mean(scan_recalls), 3)
+            if scan_recalls else 0.0
+        )
+
+        # Per-category detector tp/fn (positive, scan-firing cases only).
+        ano_per_cat: Dict[str, Dict[str, int]] = {}
+        for r in ano_results:
+            if not r.anomaly_outcome.scan_anomalies_called:
+                continue
+            if not r.anomaly_outcome.expected_categories:
+                continue
+            detected = set(r.anomaly_outcome.detected_categories)
+            expected = set(r.anomaly_outcome.expected_categories)
+            for cat in expected:
+                slot = ano_per_cat.setdefault(cat, {"tp": 0, "fn": 0})
+                if cat in detected:
+                    slot["tp"] += 1
+                else:
+                    slot["fn"] += 1
+
         return ReactEvalReport(
             num_tests=len(results),
             routing_accuracy=round(routing_acc, 1),
@@ -514,4 +765,17 @@ class ReactEvaluator:
             paraphrase_tests_evaluated=len(para_results),
             ambiguous_routing_accuracy=amb_routing_acc,
             ambiguous_tests_evaluated=len(amb_results),
+            anomaly_cases_evaluated=len(ano_results),
+            anomaly_positives=ano_positives,
+            anomaly_negatives=ano_negatives,
+            anomaly_tp=ano_tp, anomaly_fp=ano_fp,
+            anomaly_tn=ano_tn, anomaly_fn=ano_fn,
+            anomaly_workflow_precision=round(precision, 3),
+            anomaly_workflow_recall=round(recall, 3),
+            anomaly_workflow_f1=round(f1, 3),
+            anomaly_spurious_invocation_rate=round(spurious_rate, 1),
+            anomaly_category_recall=ano_recall,
+            anomaly_per_category=ano_per_cat,
+            anomaly_invocation_rate=ano_invocation_rate,
+            anomaly_scan_rate=ano_scan_rate,
         )

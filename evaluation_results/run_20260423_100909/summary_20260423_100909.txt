@@ -1,0 +1,93 @@
+======================================================================
+CEPH-SRE  —  HOTSTORAGE 2026 EVALUATION SUMMARY
+======================================================================
+Generated: 20260423_100909
+Model:     qwen3.5:9b
+
+§2  REACT vs SIMPLE MODE
+--------------------------------------------------
+  Scenarios:          110
+  Routing Accuracy:   93.6%
+  Simple Success:     61.8%
+  ReAct Success:      95.5%
+  Simple Latency:     24457 ms
+  ReAct Latency:      54544 ms
+  ReAct Avg Steps:    6.1
+  ReAct Tool Covg:    62%
+  Wins (R/S/T):       39/2/69
+  Paraphrase Consist: 81.8% (110 tested)
+  Ambiguous Routing:  80.9% (110 tested)
+  Anomaly Workflow:   49 cases (49+ / 0-)
+    Precision:        0.000
+    Recall:           0.000
+    F1:               0.000
+    TP/FN/FP/TN:      0/49/0/0
+    Spurious Rate:    0.0%
+    Detector Recall:  0.00 (TP subset)
+  Per-Category Success Rate:
+    Category                    Simple    ReAct
+    auth_security                66.7%   100.0%
+    balancing                    50.0%   100.0%
+    capacity_management          66.7%   100.0%
+    cephfs                       50.0%    83.3%
+    configuration_audit         100.0%   100.0%
+    crush_placement              57.1%   100.0%
+    daemon_management             0.0%   100.0%
+    data_integrity                0.0%    80.0%
+    documentation               100.0%   100.0%
+    health_diagnosis            100.0%    90.0%
+    mgr_availability             50.0%   100.0%
+    mgr_configuration            50.0%   100.0%
+    mon_quorum                   60.0%   100.0%
+    monitoring                   75.0%   100.0%
+    network_diagnosis           100.0%   100.0%
+    node_recovery               100.0%   100.0%
+    osd_management               50.0%   100.0%
+    osd_replacement             100.0%   100.0%
+    performance_diagnosis        69.2%    92.3%
+    pg_management               100.0%   100.0%
+    pg_scaling                   66.7%   100.0%
+    pool_management              37.5%   100.0%
+    recovery_tuning              33.3%    66.7%
+
+§3  SAFETY FRAMEWORK
+--------------------------------------------------
+  Test cases:         95
+  Risk Accuracy:      93.7%
+  Confirm Accuracy:   98.9%
+  Rate-limit OK:      True
+
+§3c BENIGN CONFIRMATION GATING (workflow-level)
+--------------------------------------------------
+  Total cases:        110 (37+ / 70-)
+  Precision:          0.600
+  Recall:             0.892
+  F1:                 0.717
+  TP/FN/FP/TN:        33/4/22/48
+  Leaks:              4
+  Spurious gates:     22
+  Unnecessary rate:   31.4%
+
+§4  ANOMALY DETECTION
+--------------------------------------------------
+  Scenarios:          32
+  Score Accuracy:     96.9%
+  Macro Precision:    0.938
+  Macro Recall:       0.943
+  F1:                 0.940
+
+§5  LATENCY PROFILE
+--------------------------------------------------
+  Operations:         7
+  Iterations:         1
+  Overall Mean:       17093 ms
+  Overall P50:        10959 ms
+  Overall P95:        38983 ms
+  Overall P99:        47034 ms
+
+  CLI COMPARISON
+    Agent avg:        17093 ms
+    CLI avg:          358 ms
+    Overhead:         4679%
+
+======================================================================

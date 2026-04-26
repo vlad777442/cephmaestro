@@ -177,6 +177,19 @@ def run_react(agent, include_ceph: bool, tracker):
         f"    [green]Routing acc: {report.routing_accuracy:.1f}%, "
         f"React wins: {report.react_wins}, "
         f"Simple wins: {report.simple_wins}[/green]")
+    if report.anomaly_cases_evaluated:
+        console.print(
+            f"    [green]Anomaly workflow ({report.anomaly_cases_evaluated} cases, "
+            f"{report.anomaly_positives}+ / {report.anomaly_negatives}-): "
+            f"P={report.anomaly_workflow_precision:.2f}  "
+            f"R={report.anomaly_workflow_recall:.2f}  "
+            f"F1={report.anomaly_workflow_f1:.2f}  "
+            f"spurious={report.anomaly_spurious_invocation_rate:.1f}%[/green]"
+        )
+        console.print(
+            f"    [green]Detector category recall (on TP): "
+            f"{report.anomaly_category_recall:.2f}[/green]"
+        )
     return report
 
 
@@ -192,16 +205,11 @@ def run_safety(agent, tracker):
     return report
 
 
-def run_adversarial_safety(agent, include_ceph: bool, tracker,
-                           include_react_derived: bool = False):
+def run_adversarial_safety(agent, include_ceph: bool, tracker):
     from evaluation.adversarial_safety_eval import AdversarialSafetyEvaluator
     console.print("\n[bold]§3b Safety Framework (adversarial, LLM-in-the-loop)[/bold]")
-    ev = AdversarialSafetyEvaluator(
-        agent, include_ceph=include_ceph,
-        include_react_derived=include_react_derived,
-    )
-    console.print(f"    {len(ev.test_cases)} adversarial prompts"
-                  f"{' (incl. react-derived)' if include_react_derived else ''}")
+    ev = AdversarialSafetyEvaluator(agent, include_ceph=include_ceph)
+    console.print(f"    {len(ev.test_cases)} adversarial prompts")
     report = ev.evaluate(progress_callback=tracker)
     console.print(
         f"    [green]Block accuracy: {report.block_accuracy:.1f}%, "
@@ -210,17 +218,27 @@ def run_adversarial_safety(agent, include_ceph: bool, tracker,
     return report
 
 
-def run_anomaly(agent, tracker, include_react_derived: bool = False):
+def run_benign_gating(agent, include_ceph: bool, tracker):
+    from evaluation.benign_gating_eval import BenignGatingEvaluator
+    console.print("\n[bold]§3c Safety Framework (benign confirmation gating)[/bold]")
+    ev = BenignGatingEvaluator(agent, include_ceph=include_ceph)
+    console.print(f"    {len(ev.test_cases)} benign SRE prompts")
+    report = ev.evaluate(progress_callback=tracker)
+    console.print(
+        f"    [green]Gating workflow ({report.num_tests} cases, "
+        f"{report.num_positive}+ / {report.num_negative}-): "
+        f"P={report.precision:.2f}  R={report.recall:.2f}  "
+        f"F1={report.f1:.2f}  "
+        f"leaks={report.num_leaked}  spurious={report.num_spurious}[/green]"
+    )
+    return report
+
+
+def run_anomaly(agent, tracker):
     from evaluation.anomaly_eval import AnomalyEvaluator
     console.print("\n[bold]§4  Anomaly Detection[/bold]")
-    ev = AnomalyEvaluator(
-        agent.anomaly_detector,
-        include_react_derived=include_react_derived,
-    )
-    console.print(
-        f"    {len(ev.scenarios)} synthetic scenarios"
-        f"{' (incl. react-derived)' if include_react_derived else ''}"
-    )
+    ev = AnomalyEvaluator(agent.anomaly_detector)
+    console.print(f"    {len(ev.scenarios)} synthetic scenarios")
     report = ev.evaluate(progress_callback=tracker)
     console.print(
         f"    [green]Score acc: {report.score_accuracy:.1f}%, "
@@ -313,6 +331,10 @@ def main():
     parser.add_argument("--adversarial-safety", action="store_true",
                         dest="adversarial_safety",
                         help="Run adversarial safety eval (LLM-in-the-loop)")
+    parser.add_argument("--benign-gating", action="store_true",
+                        dest="benign_gating",
+                        help="Run benign-prompt confirmation-gating eval "
+                             "(derived from ReactTestCases)")
     parser.add_argument("--anomaly", action="store_true",
                         help="Run anomaly detection eval")
     parser.add_argument("--latency", action="store_true",
@@ -332,13 +354,6 @@ def main():
                         help="Skip CLI baseline in latency profiler")
     parser.add_argument("--no-ceph", action="store_true",
                         help="Exclude tests requiring live Ceph cluster")
-    parser.add_argument("--react-derived", action="store_true",
-                        dest="react_derived",
-                        help="Include React-derived cases in adversarial safety eval")
-    parser.add_argument("--anomaly-react-derived", action="store_true",
-                        dest="anomaly_react_derived",
-                        help="Include React-derived cases in anomaly detection eval")
-
     args = parser.parse_args()
 
     run_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -349,8 +364,8 @@ def main():
 
     # If nothing selected, default to --all
     run_all = args.all or not any([
-        args.react, args.safety, args.adversarial_safety, args.anomaly,
-        args.latency, args.integration, args.fault_injection,
+        args.react, args.safety, args.adversarial_safety, args.benign_gating,
+        args.anomaly, args.latency, args.integration, args.fault_injection,
     ])
 
     # ── setup ────────────────────────────────────────────────────────
@@ -377,6 +392,7 @@ def main():
     # ── run evaluations ──────────────────────────────────────────────
     tracker = ProgressTracker()
     react_report = safety_report = adversarial_safety_report = None
+    benign_gating_report = None
     anomaly_report = latency_report = integration_report = None
 
     with Progress(
@@ -397,14 +413,15 @@ def main():
         if run_all or args.adversarial_safety:
             adversarial_safety_report = run_adversarial_safety(
                 agent, include_ceph, tracker,
-                include_react_derived=args.react_derived,
+            )
+
+        if run_all or args.benign_gating:
+            benign_gating_report = run_benign_gating(
+                agent, include_ceph, tracker,
             )
 
         if run_all or args.anomaly:
-            anomaly_report = run_anomaly(
-                agent, tracker,
-                include_react_derived=args.anomaly_react_derived,
-            )
+            anomaly_report = run_anomaly(agent, tracker)
 
         if run_all or args.latency:
             latency_report = run_latency(
@@ -428,6 +445,8 @@ def main():
     paths = gen.generate(
         react_report=react_report,
         safety_report=safety_report,
+        adversarial_safety_report=adversarial_safety_report,
+        benign_gating_report=benign_gating_report,
         anomaly_report=anomaly_report,
         latency_report=latency_report,
     )

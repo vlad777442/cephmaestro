@@ -155,6 +155,7 @@ class LLMAgent:
         return {
             # Cluster monitoring (read-only)
             "cluster_health": lambda **kw: self._handle_cluster_health(kw),
+            "scan_anomalies": lambda **kw: self.scan_anomalies(),
             "diagnose_cluster": lambda **kw: self._handle_diagnose_cluster(kw),
             "osd_status": lambda **kw: self._handle_osd_status(kw),
             "pg_status": lambda **kw: self._handle_pg_status(kw),
@@ -175,7 +176,6 @@ class LLMAgent:
             "initiate_rebalance": lambda **kw: self._handle_cluster_action("initiate_rebalance", kw),
             "repair_pg": lambda **kw: self._handle_cluster_action("repair_pg", kw),
             "deep_scrub_pg": lambda **kw: self._handle_cluster_action("deep_scrub_pg", kw),
-            "get_config": lambda **kw: self._handle_cluster_action("get_config", kw),
             "set_config": lambda **kw: self._handle_cluster_action("set_config", kw),
             # CRUSH map tools
             "crush_dump": lambda **kw: self._handle_cluster_action("crush_dump", kw),
@@ -482,12 +482,16 @@ class LLMAgent:
         
         total_ms = (time.time() - start_time) * 1000
         
-        # Convert trace to OperationResult
+        # Convert trace to OperationResult. The raw trace object is kept
+        # under _raw_trace so in-process consumers (notably the evaluation
+        # harness) can inspect tool_results — the dict form elides them
+        # to keep serialized output small.
         result = OperationResult(
             success=trace.success,
             operation=classified_op,
             data={
                 "agent_trace": trace.to_dict(),
+                "_raw_trace": trace,
                 "tools_used": trace.tools_used,
                 "iterations": trace.iterations,
             },
@@ -1600,5 +1604,6 @@ Provide a helpful, accurate answer."""
         logger.info("RAG system configured for agent")
     
     def clear_conversation(self):
-        """Clear conversation history."""
+        """Clear conversation history and reset the action-engine session counter."""
         self.conversation.clear()
+        self.action_engine.reset_session()
