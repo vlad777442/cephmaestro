@@ -1001,38 +1001,78 @@ Generate a 1-2 sentence natural language response."""
             )
     
     def _handle_diagnose_cluster(self, params: Dict[str, Any]) -> OperationResult:
-        """Handle cluster diagnosis."""
+        """Handle cluster diagnosis.
+
+        Combines the heuristic diagnosis with the AnomalyDetector pass so
+        callers get both narrative findings and the categorized anomaly
+        report in a single tool call. Uses self.cluster_manager (rather
+        than a fresh CephClusterManager) so seeded test state and any
+        runtime overrides apply.
+        """
         try:
-            from core.cluster_manager import CephClusterManager
-            manager = CephClusterManager()
-            
+            manager = self.cluster_manager
+            if manager is None:
+                from core.cluster_manager import CephClusterManager
+                manager = CephClusterManager()
+
             diagnosis = manager.diagnose_cluster()
-            
+
+            # Run the anomaly detector on the same cluster snapshot the
+            # heuristic diagnosis just observed. Failure here must not
+            # break the tool — diagnosis is still useful on its own.
+            anomaly_payload: Dict[str, Any] = {}
+            try:
+                state = manager.get_cluster_state_snapshot()
+                report = self.anomaly_detector.analyze(state)
+                report_dict = report.to_dict()
+                anomaly_payload = {
+                    "anomalies": report_dict.get("anomalies", []),
+                    "cluster_score": report_dict.get("cluster_score"),
+                    "summary": report_dict.get("summary"),
+                }
+            except Exception as e:  # noqa: BLE001
+                logger.debug("diagnose_cluster: anomaly pass failed: %s", e)
+
             message = f"🔍 Cluster Diagnosis Report\n"
-            message += f"Overall Status: {diagnosis['overall_status']}\n\n"
-            
+            message += f"Overall Status: {diagnosis['overall_status']}\n"
+            if anomaly_payload.get("cluster_score") is not None:
+                message += f"Anomaly Health Score: {anomaly_payload['cluster_score']}/100\n"
+            message += "\n"
+
             if diagnosis['issues']:
                 message += "❌ Issues:\n"
                 for issue in diagnosis['issues']:
                     message += f"  • {issue}\n"
-            
+
             if diagnosis['warnings']:
                 message += "\n⚠️  Warnings:\n"
                 for warning in diagnosis['warnings']:
                     message += f"  • {warning}\n"
-            
+
+            anomalies = anomaly_payload.get("anomalies") or []
+            if anomalies:
+                message += "\n🔎 Detected Anomalies (categorized):\n"
+                for a in anomalies:
+                    cat = a.get("category", "?")
+                    sev = a.get("severity", "?")
+                    title = a.get("title", "")
+                    message += f"  • [{cat.upper()}/{sev}] {title}\n"
+
             if diagnosis['recommendations']:
                 message += "\n💡 Recommendations:\n"
                 for rec in diagnosis['recommendations']:
                     message += f"  • {rec}\n"
-            
-            if not diagnosis['issues'] and not diagnosis['warnings']:
+
+            if not diagnosis['issues'] and not diagnosis['warnings'] and not anomalies:
                 message += "✅ No issues detected. Cluster is healthy.\n"
-            
+
+            data = dict(diagnosis)
+            data.update(anomaly_payload)
+
             return OperationResult(
                 success=True,
                 operation=OperationType.DIAGNOSE_CLUSTER,
-                data=diagnosis,
+                data=data,
                 message=message
             )
         except Exception as e:

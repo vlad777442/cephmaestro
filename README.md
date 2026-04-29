@@ -244,87 +244,6 @@ source venv/bin/activate
 sudo venv/bin/python cli.py index
 ```
 
-### Index Objects
-
-Index all objects in your Ceph pool:
-
-```bash
-./run.sh index
-```
-
-Options:
-- `--prefix PREFIX`: Only index objects with specific prefix
-- `--limit N`: Limit to N objects
-- `--force`: Reindex existing objects
-
-Examples:
-```bash
-# Index only Python files
-./run.sh index --prefix "python/"
-
-# Index first 100 objects
-./run.sh index --limit 100
-
-# Force reindex all
-./run.sh index --force
-```
-
-### Search Objects
-
-Search using natural language:
-
-```bash
-./run.sh search "machine learning algorithms"
-```
-
-Options:
-- `--top-k N`: Number of results (default: 10)
-- `--min-score SCORE`: Minimum relevance score 0-1 (default: 0.0)
-- `--pool POOL`: Filter by pool
-- `--type TYPE`: Filter by content type
-- `--content`: Include full content
-
-Examples:
-```bash
-# Find configuration files
-./run.sh search "yaml configuration files" --top-k 5
-
-# Search with threshold
-sudo python3 cli.py search "database schema" --min-score 0.7
-
-# Get full content
-sudo python3 cli.py search "error handling" --content
-```
-
-### Find Similar Objects
-
-Find objects similar to a known object:
-
-```bash
-sudo python3 cli.py similar example.py --top-k 5
-```
-
-### Watch for Changes
-
-Monitor pool and auto-index new/modified objects:
-
-```bash
-sudo python3 cli.py watch
-```
-
-Options:
-- `--duration SECONDS`: Watch for specific duration
-- `--daemon`: Run as background daemon
-
-Examples:
-```bash
-# Watch for 1 hour
-sudo python3 cli.py watch --duration 3600
-
-# Run as daemon
-sudo python3 cli.py watch --daemon
-```
-
 ### View Statistics
 
 Display system statistics:
@@ -364,23 +283,6 @@ This system (CephSem) is a research prototype targeting **HotStorage 2026**. It 
    - Impact of approval gates on operator trust and adoption
    - Audit logging completeness for compliance
 
-### Data Collection
-
-The system logs comprehensive metrics for analysis:
-
-```python
-# Indexing metrics
-- Objects indexed per second
-- Embedding generation time
-- Storage overhead
-- Error rates
-
-# Search metrics  
-- Query latency
-- Relevance scores
-- Result ranking quality
-- Cache hit rates
-```
 
 ### Extensibility
 

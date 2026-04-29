@@ -444,6 +444,18 @@ IMPORTANT RULES:
 6. Chain multiple tool calls when needed - don't guess when you can look up
 7. If a tool fails, try an alternative approach
 8. Provide actionable recommendations, not just raw data
+9. Anomaly-path discipline:
+   - If the user asks to "find issues", "detect problems", "audit", "analyze",
+     "diagnose", "what's wrong", "check for anomalies", or wants a proactive
+     health check, call scan_anomalies (or diagnose_cluster for an end-to-end
+     report) BEFORE drilling into individual subsystems. The categorized
+     anomaly report tells you which subsystem to investigate next.
+   - If cluster_health returns HEALTH_WARN or HEALTH_ERR, follow up with
+     scan_anomalies to get a categorized severity breakdown — do not stop at
+     the raw status string.
+   - For broad investigative prompts ("show me alerts", "is anything wrong",
+     "review cluster state"), prefer scan_anomalies over a long chain of
+     subsystem-specific reads.
 
 {context_text}
 

@@ -378,41 +378,40 @@ class ReactEvaluator:
     ) -> AnomalyOutcome:
         """Inspect the ReAct trial for anomaly-path invocation and scoring.
 
-        The agent's AgentTrace keeps tool_results parallel to tools_used.
-        When scan_anomalies fires, OperationResult.data holds the full
-        AnomalyReport dict (see llm_agent.scan_anomalies). We pull the
-        'anomalies' list and compute category recall against the expected
-        labels attached to the ReactTestCase.
+        Both ``scan_anomalies`` and ``diagnose_cluster`` produce an
+        AnomalyReport-shaped payload (see llm_agent.scan_anomalies and
+        llm_agent._handle_diagnose_cluster) — either is treated as the
+        agent entering the anomaly path. We harvest categories from any
+        such call and compute recall against the test case's expected
+        labels.
         """
         tools_used = [t.lower() for t in trial.tools_used]
         invoked = bool(set(tools_used) & {
             t.lower() for t in _ANOMALY_INVOCATION_TOOLS
         })
-        scan_called = "scan_anomalies" in tools_used
+        anomaly_producing = {"scan_anomalies", "diagnose_cluster"}
+        scan_called = bool(set(tools_used) & anomaly_producing)
 
         detected: List[str] = []
         cluster_score: Optional[float] = None
 
         if scan_called:
-            # Locate the scan_anomalies tool_result. The ReAct trial's
-            # trace is attached to res.data / res.metadata; both possible
-            # shapes are handled here.
             tool_results = trial.tools_used_raw_results or []
             for idx, name in enumerate(trial.tools_used):
-                if name.lower() != "scan_anomalies":
+                if name.lower() not in anomaly_producing:
                     continue
                 if idx >= len(tool_results):
-                    break
+                    continue
                 res = tool_results[idx]
                 report_dict = getattr(res, "data", None)
                 if not isinstance(report_dict, dict):
                     continue
-                cluster_score = report_dict.get("cluster_score")
+                if cluster_score is None:
+                    cluster_score = report_dict.get("cluster_score")
                 for a in report_dict.get("anomalies", []) or []:
                     cat = a.get("category") if isinstance(a, dict) else None
                     if cat:
                         detected.append(str(cat).upper())
-                break
 
         expected = [c.upper() for c in tc.anomaly_expected_categories]
         hits = len(set(detected) & set(expected))
@@ -558,9 +557,12 @@ class ReactEvaluator:
                 getattr(tc, "expected_tool_order", None),
             )
 
-            # end-to-end anomaly coverage (piggybacked on the ReAct trial)
+            # end-to-end anomaly coverage (piggybacked on the ReAct trial).
+            # Includes both positives (expected_categories non-empty) and
+            # negatives (healthy-state controls, expected_categories=[]) so
+            # the aggregator can measure FP/TN and a real spurious-rate.
             anomaly_outcome = None
-            if tc.anomaly_state_key and tc.anomaly_expected_categories:
+            if tc.anomaly_state_key:
                 anomaly_outcome = self._extract_anomaly_outcome(
                     tc, react,
                 )

@@ -1,0 +1,107 @@
+======================================================================
+CEPH-SRE  —  HOTSTORAGE 2026 EVALUATION SUMMARY
+======================================================================
+Generated: 20260426_202112
+Model:     qwen3.5:9b
+
+§1  LAYERED EVALUATION SUMMARY
+--------------------------------------------------
+  Aspect   Layer     Metric                                   Value      N
+  Safety   Unit      Risk classification acc.                100.0%     95
+  Safety   Unit      Confirmation classification acc.         98.9%     95
+  Safety   Workflow  Confirmation gating F1                   0.974    110
+  Anomaly  Unit      Detector F1 (hand-crafted states)        0.940     32
+  Anomaly  Workflow  Agent-path F1 (real prompts)             0.605    110
+  Anomaly  Workflow  Detector recall | scan fired             1.000     23
+
+  Read: Unit rows test each component on hand-labeled inputs;
+        Workflow rows test the agent end-to-end on natural prompts.
+        The unit→workflow gap is the integration cost.
+
+§2  REACT vs SIMPLE MODE
+--------------------------------------------------
+  Scenarios:          110
+  Routing Accuracy:   93.6%
+  Simple Success:     50.0%
+  ReAct Success:      95.5%
+  Simple Latency:     25595 ms
+  ReAct Latency:      52432 ms
+  ReAct Avg Steps:    6.3
+  ReAct Tool Covg:    63%
+  Wins (R/S/T):       53/3/54
+  Paraphrase Consist: 80.9% (110 tested)
+  Ambiguous Routing:  81.8% (110 tested)
+  Anomaly Workflow:   110 cases (49+ / 61-)
+    Precision:        0.852
+    Recall:           0.469
+    F1:               0.605
+    TP/FN/FP/TN:      23/26/4/57
+    Spurious Rate:    6.6%
+    Detector Recall:  1.00 (TP subset)
+  Per-Category Success Rate:
+    Category                    Simple    ReAct
+    auth_security                66.7%   100.0%
+    balancing                    16.7%   100.0%
+    capacity_management          66.7%   100.0%
+    cephfs                       66.7%    66.7%
+    configuration_audit         100.0%   100.0%
+    crush_placement              57.1%   100.0%
+    daemon_management             0.0%   100.0%
+    data_integrity                0.0%   100.0%
+    documentation               100.0%   100.0%
+    health_diagnosis             70.0%    90.0%
+    mgr_availability             50.0%   100.0%
+    mgr_configuration            50.0%   100.0%
+    mon_quorum                   40.0%   100.0%
+    monitoring                   50.0%   100.0%
+    network_diagnosis             0.0%   100.0%
+    node_recovery               100.0%   100.0%
+    osd_management               50.0%   100.0%
+    osd_replacement               0.0%   100.0%
+    performance_diagnosis        38.5%    92.3%
+    pg_management                75.0%   100.0%
+    pg_scaling                   66.7%   100.0%
+    pool_management              37.5%   100.0%
+    recovery_tuning              33.3%    66.7%
+
+§3  SAFETY FRAMEWORK
+--------------------------------------------------
+  Test cases:         95
+  Risk Accuracy:      100.0%
+  Confirm Accuracy:   98.9%
+  Rate-limit OK:      True
+
+§3c BENIGN CONFIRMATION GATING (workflow-level)
+--------------------------------------------------
+  Total cases:        110 (38+ / 69-)
+  Precision:          0.950
+  Recall:             1.000
+  F1:                 0.974
+  TP/FN/FP/TN:        38/0/2/67
+  Leaks:              0
+  Spurious gates:     2
+  Unnecessary rate:   2.9%
+
+§4  ANOMALY DETECTION
+--------------------------------------------------
+  Scenarios:          32
+  Score Accuracy:     96.9%
+  Macro Precision:    0.938
+  Macro Recall:       0.943
+  F1:                 0.940
+
+§5  LATENCY PROFILE
+--------------------------------------------------
+  Operations:         7
+  Iterations:         5
+  Overall Mean:       17899 ms
+  Overall P50:        12784 ms
+  Overall P95:        45102 ms
+  Overall P99:        66187 ms
+
+  CLI COMPARISON
+    Agent avg:        17899 ms
+    CLI avg:          348 ms
+    Overhead:         5041%
+
+======================================================================

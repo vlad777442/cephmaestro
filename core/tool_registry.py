@@ -27,12 +27,12 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "scan_anomalies",
-        "description": "Proactively scan the cluster for anomalies across OSDs, PGs, monitors, capacity, and performance. Returns a categorized AnomalyReport with severity and a cluster health score. Use when the user asks to 'find issues', 'detect problems', 'check for anomalies', 'audit the cluster', 'is anything wrong', or wants a proactive health check/analysis. Also call this after cluster_health when status is HEALTH_WARN or HEALTH_ERR to get a categorized breakdown of what is wrong.",
+        "description": "Proactively scan the cluster for anomalies across OSDs, PGs, monitors, capacity, performance, and balance. Returns a categorized AnomalyReport with severity (info/warning/critical) and a 0-100 cluster health score. PREFERRED FIRST CALL for any investigative or diagnostic prompt: 'find issues', 'detect problems', 'check for anomalies', 'audit the cluster', 'is anything wrong', 'what's wrong', 'show me alerts', 'review cluster state', or any health-check/analysis request. ALWAYS call this after cluster_health if status is HEALTH_WARN or HEALTH_ERR — the raw status string is not enough; you need the categorized breakdown to know which subsystem to investigate next.",
         "parameters": {}
     },
     {
         "name": "diagnose_cluster",
-        "description": "Perform comprehensive cluster diagnosis combining raw state and anomaly analysis. Use when user asks 'diagnose', 'what's wrong', 'troubleshoot', or wants a full end-to-end analysis across subsystems.",
+        "description": "End-to-end cluster diagnosis: runs the heuristic diagnosis (issues, warnings, recommendations) AND the AnomalyDetector pass in one call, returning both the narrative report and the categorized anomaly list with cluster health score. Use for broad 'diagnose', 'troubleshoot', 'analyze', 'audit', or 'recommend improvements' prompts when you want the full picture in a single tool call instead of chaining cluster_health + scan_anomalies.",
         "parameters": {}
     },
     {

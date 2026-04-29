@@ -651,6 +651,55 @@ Unnecessary Gate Rate (\%)    & {rpt.unnecessary_gate_rate:.1f} \\
             "",
         ]
 
+        # ── §1  Layered Evaluation Summary ──────────────────────────────
+        # Pulls one metric from each layer so reviewers can see at a
+        # glance: components are accurate in isolation; integration
+        # quality is what the agent layer adds (or fails to add).
+        layered_rows = []
+        if safety is not None:
+            layered_rows.append(
+                ("Safety",   "Unit",     "Risk classification acc.",
+                 f"{safety.risk_accuracy:.1f}%",  f"{safety.num_tests}"))
+            layered_rows.append(
+                ("Safety",   "Unit",     "Confirmation classification acc.",
+                 f"{safety.confirmation_accuracy:.1f}%",
+                 f"{safety.num_tests}"))
+        if benign_gating is not None:
+            layered_rows.append(
+                ("Safety",   "Workflow", "Confirmation gating F1",
+                 f"{benign_gating.f1:.3f}",
+                 f"{benign_gating.num_tests}"))
+        if anomaly is not None:
+            layered_rows.append(
+                ("Anomaly",  "Unit",     "Detector F1 (hand-crafted states)",
+                 f"{anomaly.f1_score:.3f}",
+                 f"{anomaly.num_scenarios}"))
+        if react is not None and getattr(react, "anomaly_cases_evaluated", 0) > 0:
+            layered_rows.append(
+                ("Anomaly",  "Workflow", "Agent-path F1 (real prompts)",
+                 f"{react.anomaly_workflow_f1:.3f}",
+                 f"{react.anomaly_cases_evaluated}"))
+            layered_rows.append(
+                ("Anomaly",  "Workflow", "Detector recall | scan fired",
+                 f"{react.anomaly_category_recall:.3f}",
+                 f"{react.anomaly_tp}"))
+        if layered_rows:
+            lines += [
+                "§1  LAYERED EVALUATION SUMMARY",
+                "-" * 50,
+                f"  {'Aspect':8s} {'Layer':9s} {'Metric':37s} {'Value':>8s} {'N':>6s}",
+            ]
+            for aspect, layer, metric, value, n in layered_rows:
+                lines.append(
+                    f"  {aspect:8s} {layer:9s} {metric:37s} {value:>8s} {n:>6s}")
+            lines += [
+                "",
+                "  Read: Unit rows test each component on hand-labeled inputs;",
+                "        Workflow rows test the agent end-to-end on natural prompts.",
+                "        The unit→workflow gap is the integration cost.",
+                "",
+            ]
+
         if react:
             lines += [
                 "§2  REACT vs SIMPLE MODE",
