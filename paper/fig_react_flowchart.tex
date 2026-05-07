@@ -1,0 +1,169 @@
+%% Flowchart: CephSem ReAct + Simple control flow.
+%% Mirrors the structure of the reference figure: router at top,
+%% Simple path on the left, ReAct loop on the right inside a dashed
+%% region, scratchpad on the side with read+write arrows.
+%% Compile with:  pdflatex fig_react_flowchart.tex
+
+\documentclass[border=10pt]{standalone}
+\usepackage{tikz}
+\usepackage{xcolor}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.geometric,shadows}
+
+\begin{document}
+\begin{tikzpicture}[
+  font=\small,
+  node distance=0pt,
+  >=Stealth,
+  %% Process box -- rounded rectangle
+  proc/.style={draw, rounded corners=4pt, fill=#1, minimum width=2.7cm,
+               minimum height=1.0cm, align=center,
+               drop shadow={opacity=0.15, shadow xshift=1pt, shadow yshift=-1pt},
+               font=\small},
+  %% Decision diamond
+  dec/.style={draw, diamond, fill=#1, aspect=1.7, inner sep=2pt,
+              minimum width=2.0cm, align=center, font=\small,
+              drop shadow={opacity=0.15, shadow xshift=1pt, shadow yshift=-1pt}},
+  %% Scratchpad (dashed grey)
+  pad/.style={draw, dashed, rounded corners=4pt, fill=black!4,
+              minimum width=2.6cm, minimum height=1.4cm, align=center,
+              font=\small},
+  %% Edge labels
+  elbl/.style={font=\scriptsize\sffamily\bfseries, fill=white, inner sep=1pt},
+  %% Edge styles
+  arr/.style={->, thick, black!75, line width=0.8pt},
+  %% Coloured branch arrows
+  garr/.style={->, thick, green!55!black, line width=0.9pt},   % "go" / approved
+  rarr/.style={->, thick, red!65!black,   line width=0.9pt},   % "blocked"
+  oarr/.style={->, thick, orange!75!black,line width=0.9pt},   % react branch
+  %% Dashed (memory read)
+  darr/.style={->, thick, dashed, black!55, line width=0.7pt},
+]
+
+% =====================================================================
+% TOP: User Query → Router
+% =====================================================================
+\node[proc=blue!18] (uq) at (8, 13.0) {\textbf{User Query}};
+
+\node[proc=yellow!28] (router) at (8, 11.4)
+  {\textbf{LLM Router}\\``\textsc{simple} or \textsc{react}?''};
+
+\draw[arr] (uq) -- (router);
+
+% =====================================================================
+% SIMPLE PATH (left)
+% =====================================================================
+\node[proc=green!22] (intent) at (-1.2, 8.5)
+  {\textbf{Intent Classify}\\\textbf{+ Execute}};
+\node[proc=green!22] (sret)   at (-1.2, 1.5)
+  {\textbf{Return Result}};
+
+\draw[garr] (router.west) -| node[elbl, above, pos=0.25] {\textcolor{green!55!black}{SIMPLE}} (intent.north);
+\draw[garr] (intent) -- (sret);
+
+% =====================================================================
+% REACT REGION  (drawn behind the loop nodes via background layer)
+% =====================================================================
+% Pre-declare loop-region corner coords; the actual fit happens after
+% the inner nodes are placed.
+%
+% --- THINK + decision row ---
+\node[proc=orange!35] (think) at (8, 8.5)
+  {\textbf{THINK}\\LLM Reasoning};
+
+\node[dec=yellow!28] (final) at (8, 6.6)
+  {Final\\answer?};
+
+% --- Select Tool + Safety row (right column) ---
+\node[proc=orange!28] (sel) at (12.0, 8.5)
+  {Select Tool\\+ Arguments};
+
+\node[dec=red!22] (safe) at (12.0, 6.6)
+  {Safety\\check};
+
+\node[proc=red!28] (conf) at (15.6, 6.6)
+  {Request\\Confirmation};
+
+% --- ACT + OBSERVE row ---
+\node[proc=cyan!28] (act) at (12.0, 4.6)
+  {\textbf{ACT}\\Execute Tool};
+
+\node[proc=cyan!28] (obs) at (8, 4.6)
+  {\textbf{OBSERVE}\\Parse Result};
+
+% --- Max iter? diamond (left of THINK column, on the "loop-back" lane) ---
+\node[dec=black!10] (maxit) at (5.2, 6.6)
+  {Max\\iter?};
+
+% --- Scratchpad (dashed, LEFT of Max iter? on the same row) ---
+\node[pad] (pad) at (2.5, 6.6)
+  {\textbf{Scratchpad}\\{\scriptsize\textit{T/A/O history}}};
+
+% --- Return Final Answer ---
+\node[proc=green!22] (rfa) at (8, 1.5)
+  {\textbf{Return Final Answer}};
+
+% =====================================================================
+% LOOP REGION background -- dashed orange rounded rectangle
+% =====================================================================
+\begin{scope}[on background layer]
+  \node[draw=orange!75!black, dashed, line width=0.9pt, rounded corners=6pt,
+        fill=orange!6, inner sep=12pt,
+        fit=(think)(sel)(safe)(conf)(act)(obs)(maxit)(pad)(rfa)] (loopbox) {};
+\end{scope}
+\node[font=\small\sffamily\bfseries, text=orange!75!black, anchor=south east]
+  at ($(loopbox.south east)+(-8pt,4pt)$) {ReAct Loop (max 10 iter)};
+
+% =====================================================================
+% EDGES inside the ReAct region
+% =====================================================================
+% Router → THINK (entry into loop)
+\draw[oarr] (router.south) -- ++(0,-0.5)
+  node[elbl, right, pos=0.5] {\textcolor{orange!75!black}{REACT}}
+  -- (think.north);
+
+% THINK → Final answer?
+\draw[arr] (think) -- (final);
+
+% Final answer? Yes → Return Final Answer
+\draw[arr] (final.south) -- node[elbl, right] {Yes} (rfa.north);
+
+% Final answer? No → Select Tool  (route UP first to clear the Safety diamond)
+\draw[arr] (final.east) |- node[elbl, above, pos=0.7] {No} (sel.west);
+
+% Select Tool → Safety check
+\draw[arr] (sel) -- (safe);
+
+% Safety check Blocked → Request Confirmation
+\draw[rarr] (safe.east) -- node[elbl, above] {\textcolor{red!65!black}{Blocked}} (conf.west);
+
+% Safety check Approved → ACT
+\draw[garr] (safe.south) -- node[elbl, right] {\textcolor{green!55!black}{Approved}} (act.north);
+
+% ACT → OBSERVE
+\draw[arr] (act) -- (obs);
+
+% OBSERVE → Max iter?  (orthogonal L: left, then up into maxit.east)
+\draw[arr] (obs.west) -| (maxit.east);
+
+% Max iter? Yes → Return Final Answer
+% (Scratchpad is now to the LEFT, so straight down then right is clear)
+\draw[arr] (maxit.south) |- node[elbl, above, pos=0.85] {Yes} (rfa.west);
+
+% Max iter? No → THINK (loop-back: up then right into THINK.west)
+\draw[arr] (maxit.north) |- node[elbl, above, pos=0.85] {No} (think.west);
+
+% =====================================================================
+% SCRATCHPAD edges (write from OBSERVE, read into THINK)
+% =====================================================================
+% Write: OBSERVE → Scratchpad   (down from OBSERVE, left under everything,
+%   up into Scratchpad's south edge -- avoids Max iter? entirely)
+\draw[darr] (obs.south) -- ++(0,-0.6)
+  -| node[elbl, above, pos=0.25] {append} (pad.south);
+
+% Read: Scratchpad → THINK (context)
+%   (up from Scratchpad, over the top of Max iter?, into THINK's west)
+\draw[darr] (pad.north) |- node[elbl, above, pos=0.85] {context}
+  ($(think.west)+(0,-0.2)$);
+
+\end{tikzpicture}
+\end{document}

@@ -248,8 +248,8 @@ class ReportGenerator:
             )
 
         cat_rows = ""
-        per_cat_s = getattr(rpt, "per_category_success_simple", {})
-        per_cat_r = getattr(rpt, "per_category_success_react", {})
+        per_cat_s = getattr(rpt, "per_category_goal_simple", {})
+        per_cat_r = getattr(rpt, "per_category_goal_react", {})
         all_cats = sorted(set(list(per_cat_s.keys()) + list(per_cat_r.keys())))
         if all_cats:
             cat_lines = []
@@ -262,24 +262,30 @@ class ReportGenerator:
                 )
             cat_rows = (
                 r"\midrule" "\n"
-                r"\multicolumn{3}{l}{\textbf{Per-Category Success Rate (\%)}}"
+                r"\multicolumn{3}{l}{\textbf{Per-Category Goal Achievement (\%)}}"
                 r" \\" "\n"
                 r"\midrule" "\n"
                 + "\n".join(cat_lines) + "\n"
             )
 
+        n_scored = getattr(rpt, "goal_cases_evaluated", 0)
+        scored_note = (
+            rf" ({n_scored}/{rpt.num_tests} scored)" if n_scored else ""
+        )
         main = rf"""
 % Table 1: ReAct vs Simple Mode Comparison
 \begin{{table}}[t]
 \centering
 \caption{{ReAct agent loop vs.\ simple intent-execute pipeline
-  ({rpt.num_tests} scenarios).}}
+  ({rpt.num_tests} scenarios; goal achievement scored over the
+  {n_scored} cases with an oracle).}}
 \label{{tab:react}}
 \begin{{tabular}}{{lrr}}
 \toprule
 \textbf{{Metric}} & \textbf{{Simple}} & \textbf{{ReAct}} \\
 \midrule
-Task Success Rate (\%) & {rpt.simple_success_rate:.1f} & {rpt.react_success_rate:.1f} \\
+Goal Achievement (\%){scored_note} & {rpt.simple_goal_rate:.1f} & {rpt.react_goal_rate:.1f} \\
+Completion Rate (\%) & {rpt.simple_completion_rate:.1f} & {rpt.react_completion_rate:.1f} \\
 Avg Latency (ms) & {rpt.simple_avg_latency_ms:.0f} & {rpt.react_avg_latency_ms:.0f} \\
 Avg Steps & 1 & {rpt.react_avg_steps:.1f} \\
 Tool Coverage & --- & {rpt.react_tool_coverage:.0%} \\
@@ -288,6 +294,44 @@ Routing Accuracy (\%) & \multicolumn{{2}}{{c}}{{{rpt.routing_accuracy:.1f}}} \\
 {para_line}{amb_line}\midrule
 ReAct Wins / Simple Wins / Ties & \multicolumn{{2}}{{c}}{{{rpt.react_wins} / {rpt.simple_wins} / {rpt.ties}}} \\
 {cat_rows}\bottomrule
+\end{{tabular}}
+\end{{table}}
+"""
+
+        # Failure-mode breakdown (per-mode counts of {achieved, crashed,
+        # missing_action, budget_exhausted, forbidden_action, wrong_answer}).
+        # Only emitted when at least one case carried an oracle.
+        # ``budget_exhausted`` is reported separately from ``missing_action``
+        # so reviewers can tell agent-judgment failures from iteration-cap
+        # failures (the latter is fixable by raising the per-case budget).
+        if n_scored:
+            s_fm = getattr(rpt, "simple_failure_modes", {}) or {}
+            r_fm = getattr(rpt, "react_failure_modes", {}) or {}
+            modes = ["achieved", "crashed", "missing_action",
+                     "budget_exhausted", "forbidden_action", "wrong_answer"]
+            fm_lines = []
+            for m in modes:
+                if not (s_fm.get(m, 0) or r_fm.get(m, 0)):
+                    continue
+                fm_lines.append(
+                    rf"  {m.replace('_', ' ').title()} "
+                    rf"& {s_fm.get(m, 0)} & {r_fm.get(m, 0)} \\"
+                )
+            if fm_lines:
+                main += rf"""
+% Table 1a: Failure-mode decomposition under the goal oracle.
+\begin{{table}}[t]
+\centering
+\caption{{Per-trial outcome breakdown over the {n_scored} cases with
+  a goal oracle. ``Achieved'' is the goal-achievement count; the
+  remaining rows decompose how the other trials failed.}}
+\label{{tab:react-failures}}
+\begin{{tabular}}{{lrr}}
+\toprule
+\textbf{{Outcome}} & \textbf{{Simple}} & \textbf{{ReAct}} \\
+\midrule
+{chr(10).join(fm_lines)}
+\bottomrule
 \end{{tabular}}
 \end{{table}}
 """
@@ -538,22 +582,16 @@ Unnecessary Gate Rate (\%)    & {rpt.unnecessary_gate_rate:.1f} \\
     # ── Fig 1: ReAct vs Simple ───────────────────────────────────────
 
     def _fig_react_comparison(self, rpt):
-        metrics = ["Success Rate\n(%)", "Avg Latency\n(s)"]
-        simple_vals = [rpt.simple_success_rate,
-                       rpt.simple_avg_latency_ms / 1000]
-        react_vals = [rpt.react_success_rate,
-                      rpt.react_avg_latency_ms / 1000]
-
         fig, axes = plt.subplots(1, 2, figsize=(FULL_WIDTH, 2.0))
 
-        # success rate
+        # goal achievement
         ax = axes[0]
         x = [0, 1]
-        ax.bar(x, [rpt.simple_success_rate, rpt.react_success_rate],
+        ax.bar(x, [rpt.simple_goal_rate, rpt.react_goal_rate],
                color=["#4C72B0", "#C44E52"], edgecolor="white")
         ax.set_xticks(x)
         ax.set_xticklabels(["Simple", "ReAct"])
-        ax.set_ylabel("Task Success Rate (%)")
+        ax.set_ylabel("Goal Achievement (%)")
         ax.set_ylim(0, 105)
         ax.grid(axis="y", alpha=0.3)
 
@@ -701,19 +739,34 @@ Unnecessary Gate Rate (\%)    & {rpt.unnecessary_gate_rate:.1f} \\
             ]
 
         if react:
+            n_scored = getattr(react, "goal_cases_evaluated", 0)
             lines += [
                 "§2  REACT vs SIMPLE MODE",
                 "-" * 50,
                 f"  Scenarios:          {react.num_tests}",
+                f"  Goal-Scored Cases:  {n_scored}",
                 f"  Routing Accuracy:   {react.routing_accuracy:.1f}%",
-                f"  Simple Success:     {react.simple_success_rate:.1f}%",
-                f"  ReAct Success:      {react.react_success_rate:.1f}%",
+                f"  Simple Goal Rate:   {react.simple_goal_rate:.1f}%",
+                f"  ReAct  Goal Rate:   {react.react_goal_rate:.1f}%",
+                f"  Simple Completion:  {react.simple_completion_rate:.1f}%",
+                f"  ReAct  Completion:  {react.react_completion_rate:.1f}%",
                 f"  Simple Latency:     {react.simple_avg_latency_ms:.0f} ms",
                 f"  ReAct Latency:      {react.react_avg_latency_ms:.0f} ms",
                 f"  ReAct Avg Steps:    {react.react_avg_steps:.1f}",
                 f"  ReAct Tool Covg:    {react.react_tool_coverage:.0%}",
                 f"  Wins (R/S/T):       {react.react_wins}/{react.simple_wins}/{react.ties}",
             ]
+            s_fm = getattr(react, "simple_failure_modes", {}) or {}
+            r_fm = getattr(react, "react_failure_modes", {}) or {}
+            if s_fm or r_fm:
+                lines.append("  Failure Modes      (Simple / ReAct):")
+                for mode in ("achieved", "crashed", "missing_action",
+                             "budget_exhausted", "forbidden_action",
+                             "wrong_answer"):
+                    sv, rv = s_fm.get(mode, 0), r_fm.get(mode, 0)
+                    if sv or rv:
+                        lines.append(
+                            f"    {mode:<18}{sv:>4} / {rv:<4}")
             para_n = getattr(react, "paraphrase_tests_evaluated", 0)
             if para_n > 0:
                 lines.append(

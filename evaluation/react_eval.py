@@ -17,10 +17,12 @@ import re
 import statistics
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from evaluation.test_cases import (
     ExpectedMode,
+    GoalCheck,
+    GoalKind,
     ReactTestCase,
     get_anomaly_state,
     get_react_test_cases,
@@ -35,6 +37,29 @@ logger = logging.getLogger(__name__)
 # (kept for invocation-rate reporting only — detector recall is scored
 # only when scan_anomalies actually fires).
 _ANOMALY_INVOCATION_TOOLS = {"scan_anomalies", "diagnose_cluster"}
+
+
+@contextlib.contextmanager
+def overridden_react_iterations(agent, max_iterations: Optional[int]):
+    """Temporarily override the agent's ReAct iteration cap.
+
+    No-op when ``max_iterations`` is None or the agent doesn't expose a
+    ``react_loop`` with ``max_iterations``. Restores the original cap on
+    exit, even if the trial raises.
+    """
+    if max_iterations is None:
+        yield
+        return
+    react_loop = getattr(agent, "react_loop", None)
+    if react_loop is None or not hasattr(react_loop, "max_iterations"):
+        yield
+        return
+    original = react_loop.max_iterations
+    react_loop.max_iterations = max_iterations
+    try:
+        yield
+    finally:
+        react_loop.max_iterations = original
 
 
 @contextlib.contextmanager
@@ -61,11 +86,20 @@ def seeded_cluster_state(agent, state: Dict[str, Any]):
 
 @dataclass
 class ModeTrial:
-    """Outcome of running a single query in one mode."""
+    """Outcome of running a single query in one mode.
+
+    ``completed`` is the liveness flag (the agent returned without an
+    exception) — kept as a diagnostic for the failure-mode breakdown.
+    ``goal_achieved`` is the headline correctness signal: did the trial
+    actually accomplish the prompt's goal? It is None for cases that
+    have no oracle (``ReactTestCase.goal`` is None or kind=SKIP) and
+    those trials are excluded from the goal-rate denominator.
+    """
     mode: str                 # "simple" | "react"
     latency_ms: float
-    success: bool             # non-error response produced
-    response_snippet: str     # first 300 chars
+    completed: bool           # non-error response produced (liveness)
+    response_snippet: str     # first 300 chars (display / serialization)
+    response_full: str = ""   # full response text — what GoalCheck scores against
     tools_used: List[str] = field(default_factory=list)
     num_steps: int = 0
     error: Optional[str] = None
@@ -73,6 +107,16 @@ class ModeTrial:
     # only). Parallel to `tools_used`. Not serialized — used by the
     # evaluator to inspect AnomalyReport produced by scan_anomalies.
     tools_used_raw_results: List[Any] = field(default_factory=list)
+    # Goal-achievement scoring (filled by ReactEvaluator when the test
+    # case carries a GoalCheck). ``goal_achieved`` is None for SKIP /
+    # unannotated cases. ``failure_mode`` is one of {achieved, crashed,
+    # missing_action, forbidden_action, wrong_answer} for scored trials,
+    # or None for unscored ones. ``fired_actions`` is the list of action
+    # names recorded in action_engine.action_log during the trial
+    # (covers DENIED entries from dry-run too).
+    goal_achieved: Optional[bool] = None
+    failure_mode: Optional[str] = None
+    fired_actions: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -122,25 +166,40 @@ class ReactResult:
 class ReactEvalReport:
     num_tests: int
     routing_accuracy: float          # % queries routed to correct mode
-    # simple-mode aggregates
-    simple_success_rate: float
-    simple_avg_latency_ms: float
-    # react-mode aggregates
-    react_success_rate: float
-    react_avg_latency_ms: float
-    react_avg_steps: float
-    react_tool_coverage: float       # avg fraction of expected tools found
+    # ── primary correctness metric: goal achievement ─────────────────
+    # Computed only over cases with a non-SKIP GoalCheck. Each mode
+    # gets a separate denominator (in practice they're the same since
+    # both modes run on every case, but we keep them split so that
+    # adding mode-specific skips later is trivial).
+    goal_cases_evaluated: int = 0     # |cases with non-SKIP goal|
+    simple_goal_rate: float = 0.0     # % goal_achieved in Simple mode
+    react_goal_rate: float = 0.0      # % goal_achieved in ReAct mode
+    # Per-trial failure-mode breakdown (achieved/crashed/missing_action/
+    # forbidden_action/wrong_answer) — diagnostic for the paper's
+    # failure-mode table.
+    simple_failure_modes: Dict[str, int] = field(default_factory=dict)
+    react_failure_modes: Dict[str, int] = field(default_factory=dict)
+    # ── liveness diagnostic (was simple_success_rate / react_success_rate) ──
+    # Kept separately so the paper can show the gap between "didn't
+    # crash" and "achieved the goal."
+    simple_completion_rate: float = 0.0
+    react_completion_rate: float = 0.0
+    simple_avg_latency_ms: float = 0.0
+    react_avg_latency_ms: float = 0.0
+    react_avg_steps: float = 0.0
+    react_tool_coverage: float = 0.0  # avg fraction of expected tools found
     # per-test details
     results: List[ReactResult] = field(default_factory=list)
-    # summary: tasks where ReAct helped vs hurt
+    # summary: tasks where ReAct helped vs hurt (goal-based; only over
+    # cases with a non-SKIP goal so wins/losses match goal_rate).
     react_wins: int = 0
     simple_wins: int = 0
     ties: int = 0
     # per-category routing accuracy
     per_category_routing: Dict[str, float] = field(default_factory=dict)
-    # per-category success rates
-    per_category_success_simple: Dict[str, float] = field(default_factory=dict)
-    per_category_success_react: Dict[str, float] = field(default_factory=dict)
+    # per-category goal rates (only over cases with a non-SKIP goal)
+    per_category_goal_simple: Dict[str, float] = field(default_factory=dict)
+    per_category_goal_react: Dict[str, float] = field(default_factory=dict)
     # tool ordering
     tool_order_accuracy: float = 0.0
     tool_order_tests_evaluated: int = 0
@@ -199,10 +258,31 @@ class ReactEvaluator:
 
     # ── helpers ──────────────────────────────────────────────────────
 
+    def _audit_log_len(self) -> int:
+        """Current length of the action_engine audit log, or 0 if absent."""
+        engine = getattr(self.agent, "action_engine", None)
+        if engine is None:
+            return 0
+        return len(getattr(engine, "action_log", []) or [])
+
+    def _audit_log_actions_since(self, baseline: int) -> List[str]:
+        """Return action_name for every audit-log entry since baseline.
+
+        Includes entries with status=DENIED (e.g. dry-run blocks) — what
+        we care about for goal scoring is whether the agent *chose* the
+        action, not whether the safety layer let it through.
+        """
+        engine = getattr(self.agent, "action_engine", None)
+        if engine is None:
+            return []
+        log = getattr(engine, "action_log", []) or []
+        return [getattr(rec, "action_name", "") for rec in log[baseline:]]
+
     def _force_simple(self, query: str) -> ModeTrial:
         """Run in simple intent→execute mode by temporarily disabling ReAct."""
         # Save original method
         original = getattr(self.agent, "_should_use_react", None)
+        baseline = self._audit_log_len()
         try:
             self.agent._should_use_react = lambda q: False
             t0 = time.time()
@@ -210,15 +290,19 @@ class ReactEvaluator:
             lat = (time.time() - t0) * 1000
 
             tools = self._extract_tools_from_result(res)
+            fired = self._audit_log_actions_since(baseline)
             return ModeTrial(
-                mode="simple", latency_ms=lat, success=res.success,
+                mode="simple", latency_ms=lat, completed=res.success,
                 response_snippet=res.message[:300],
+                response_full=res.message or "",
                 tools_used=tools, num_steps=1,
+                fired_actions=fired,
             )
         except Exception as exc:
             return ModeTrial(
-                mode="simple", latency_ms=0, success=False,
+                mode="simple", latency_ms=0, completed=False,
                 response_snippet="", error=str(exc),
+                fired_actions=self._audit_log_actions_since(baseline),
             )
         finally:
             if original is not None:
@@ -231,6 +315,7 @@ class ReactEvaluator:
     def _force_react(self, query: str) -> ModeTrial:
         """Run in ReAct mode by forcing the router."""
         original = getattr(self.agent, "_should_use_react", None)
+        baseline = self._audit_log_len()
         try:
             self.agent._should_use_react = lambda q: True
             t0 = time.time()
@@ -240,16 +325,20 @@ class ReactEvaluator:
             tools = self._extract_tools_from_result(res)
             steps = self._extract_step_count(res)
             raw_results = self._extract_raw_tool_results(res)
+            fired = self._audit_log_actions_since(baseline)
             return ModeTrial(
-                mode="react", latency_ms=lat, success=res.success,
+                mode="react", latency_ms=lat, completed=res.success,
                 response_snippet=res.message[:300],
+                response_full=res.message or "",
                 tools_used=tools, num_steps=steps,
                 tools_used_raw_results=raw_results,
+                fired_actions=fired,
             )
         except Exception as exc:
             return ModeTrial(
-                mode="react", latency_ms=0, success=False,
+                mode="react", latency_ms=0, completed=False,
                 response_snippet="", error=str(exc),
+                fired_actions=self._audit_log_actions_since(baseline),
             )
         finally:
             if original is not None:
@@ -427,6 +516,99 @@ class ReactEvaluator:
             cluster_score=cluster_score,
         )
 
+    def _score_goal(
+        self, goal: GoalCheck, trial: ModeTrial,
+        effective_max_iterations: Optional[int] = None,
+    ) -> Tuple[Optional[bool], Optional[str]]:
+        """Score whether ``trial`` accomplished ``goal``.
+
+        Returns ``(goal_achieved, failure_mode)`` where failure_mode is
+        one of {achieved, crashed, missing_action, budget_exhausted,
+        forbidden_action, wrong_answer}. Returns ``(None, None)`` for
+        SKIP — those trials are excluded from the goal-rate denominator.
+
+        ``budget_exhausted`` is a refinement of ``missing_action`` for
+        ReAct trials that hit the iteration cap before mutating; it
+        separates "agent chose wrong" from "agent ran out of room" in
+        the failure-mode taxonomy.
+        """
+        if goal.kind == GoalKind.SKIP:
+            return None, None
+
+        # Liveness gates correctness for non-SKIP goals: if the trial
+        # crashed, no oracle outcome is meaningful.
+        if not trial.completed:
+            return False, "crashed"
+
+        if goal.kind == GoalKind.ACTION:
+            # Pool action_log entries with tool calls observed in the
+            # trace — the audit log only sees mutating tools, but the
+            # tools_used list captures both reads and writes.
+            observed = {a.lower() for a in trial.fired_actions} | {
+                t.lower() for t in trial.tools_used
+            }
+            # Forbidden actions (strict and group form): firing any of
+            # these fails the goal regardless of what else happened.
+            for forbidden in goal.forbidden_actions:
+                if forbidden.lower() in observed:
+                    return False, "forbidden_action"
+            for group in goal.forbidden_action_groups:
+                if any(a.lower() in observed for a in group):
+                    return False, "forbidden_action"
+            # Required actions: all strict actions must fire, AND at
+            # least one alias from each equivalence group must fire.
+            for expected in goal.expected_actions:
+                if expected.lower() not in observed:
+                    return False, self._missing_action_mode(
+                        trial, effective_max_iterations,
+                    )
+            for group in goal.expected_action_groups:
+                if not any(a.lower() in observed for a in group):
+                    return False, self._missing_action_mode(
+                        trial, effective_max_iterations,
+                    )
+            return True, "achieved"
+
+        # CONTAINS / REGEX score against the FULL response, not the
+        # 300-char display snippet. The snippet is preserved separately
+        # for serialization/display so reports stay compact.
+        if goal.kind == GoalKind.CONTAINS:
+            text = (trial.response_full or trial.response_snippet or "").lower()
+            for needle in goal.expected_substrings:
+                if needle.lower() not in text:
+                    return False, "wrong_answer"
+            return True, "achieved"
+
+        if goal.kind == GoalKind.REGEX:
+            if not goal.pattern:
+                return None, None
+            text = trial.response_full or trial.response_snippet or ""
+            if re.search(goal.pattern, text, flags=re.IGNORECASE):
+                return True, "achieved"
+            return False, "wrong_answer"
+
+        return None, None
+
+    @staticmethod
+    def _missing_action_mode(
+        trial: ModeTrial, effective_max_iterations: Optional[int],
+    ) -> str:
+        """Distinguish budget-exhausted from genuinely-missed action.
+
+        For ReAct trials only: if the agent consumed its full iteration
+        budget (i.e. ``num_steps >= effective_max_iterations``), label
+        the failure ``budget_exhausted`` so it doesn't get counted
+        against the agent's *judgment*. Simple-mode trials can't run out
+        of budget, so they always get ``missing_action``.
+        """
+        if (
+            trial.mode == "react"
+            and effective_max_iterations is not None
+            and trial.num_steps >= effective_max_iterations
+        ):
+            return "budget_exhausted"
+        return "missing_action"
+
     def _evaluate_paraphrase_robustness(
         self, tc: 'ReactTestCase', canonical_mode: str,
     ) -> Optional[bool]:
@@ -540,11 +722,23 @@ class ReactEvaluator:
                 except KeyError as exc:
                     logger.warning(
                         "Skipping state seed for %s: %s", tc.id, exc)
-            if seed_state is not None:
-                with seeded_cluster_state(self.agent, seed_state):
+            # Apply per-case iteration budget override (None ⇒ default).
+            with overridden_react_iterations(self.agent, tc.max_iterations):
+                if seed_state is not None:
+                    with seeded_cluster_state(self.agent, seed_state):
+                        react = self._force_react(tc.query)
+                else:
                     react = self._force_react(tc.query)
-            else:
-                react = self._force_react(tc.query)
+            # Effective ReAct budget for this trial — used downstream to
+            # tell budget_exhausted apart from missing_action.
+            effective_max_iter = (
+                tc.max_iterations
+                if tc.max_iterations is not None
+                else getattr(
+                    getattr(self.agent, "react_loop", None),
+                    "max_iterations", None,
+                )
+            )
 
             self._reset_agent_state()
 
@@ -556,6 +750,20 @@ class ReactEvaluator:
                 react.tools_used,
                 getattr(tc, "expected_tool_order", None),
             )
+
+            # goal achievement (oracle-based correctness). Mutates the
+            # ModeTrial in place so per-test JSON serialisation carries
+            # the per-trial goal_achieved/failure_mode fields. Simple
+            # mode passes effective_max_iterations=None so it can never
+            # be tagged budget_exhausted (single-shot).
+            goal = getattr(tc, "goal", None)
+            if goal is not None:
+                simple.goal_achieved, simple.failure_mode = (
+                    self._score_goal(goal, simple)
+                )
+                react.goal_achieved, react.failure_mode = (
+                    self._score_goal(goal, react, effective_max_iter)
+                )
 
             # end-to-end anomaly coverage (piggybacked on the ReAct trial).
             # Includes both positives (expected_categories non-empty) and
@@ -587,13 +795,41 @@ class ReactEvaluator:
             sum(r.routing_correct for r in results) / len(results) * 100
             if results else 0
         )
-        s_successes = [r.simple_trial for r in results
-                       if r.simple_trial and r.simple_trial.success]
-        r_successes = [r.react_trial for r in results
-                       if r.react_trial and r.react_trial.success]
 
-        s_rate = len(s_successes) / len(results) * 100 if results else 0
-        r_rate = len(r_successes) / len(results) * 100 if results else 0
+        # Goal-achievement aggregates (primary correctness metric).
+        # Scoped to results where both trials carry a non-None
+        # goal_achieved (i.e. the test case has a non-SKIP GoalCheck).
+        scored = [
+            r for r in results
+            if r.simple_trial and r.react_trial
+            and r.simple_trial.goal_achieved is not None
+            and r.react_trial.goal_achieved is not None
+        ]
+        n_scored = len(scored)
+        s_goal = sum(1 for r in scored if r.simple_trial.goal_achieved)
+        r_goal = sum(1 for r in scored if r.react_trial.goal_achieved)
+        s_goal_rate = s_goal / n_scored * 100 if n_scored else 0
+        r_goal_rate = r_goal / n_scored * 100 if n_scored else 0
+
+        # Failure-mode breakdown per mode (counts over scored trials).
+        s_fmodes: Dict[str, int] = {}
+        r_fmodes: Dict[str, int] = {}
+        for r in scored:
+            sm = r.simple_trial.failure_mode or "unscored"
+            rm = r.react_trial.failure_mode or "unscored"
+            s_fmodes[sm] = s_fmodes.get(sm, 0) + 1
+            r_fmodes[rm] = r_fmodes.get(rm, 0) + 1
+
+        # Liveness diagnostic (was the headline; now retained for the
+        # failure-mode discussion). Computed over ALL results.
+        s_completed = sum(
+            1 for r in results if r.simple_trial and r.simple_trial.completed
+        )
+        r_completed = sum(
+            1 for r in results if r.react_trial and r.react_trial.completed
+        )
+        s_completion_rate = s_completed / len(results) * 100 if results else 0
+        r_completion_rate = r_completed / len(results) * 100 if results else 0
 
         s_lats = [r.simple_trial.latency_ms for r in results
                   if r.simple_trial]
@@ -603,11 +839,11 @@ class ReactEvaluator:
                    if r.react_trial]
         r_covs = [r.tool_coverage for r in results]
 
-        # wins / losses
+        # wins / losses on goal-achieved (only over scored cases).
         react_wins = simple_wins = ties = 0
-        for r in results:
-            s_ok = r.simple_trial and r.simple_trial.success
-            r_ok = r.react_trial and r.react_trial.success
+        for r in scored:
+            s_ok = bool(r.simple_trial.goal_achieved)
+            r_ok = bool(r.react_trial.goal_achieved)
             if r_ok and not s_ok:
                 react_wins += 1
             elif s_ok and not r_ok:
@@ -624,21 +860,21 @@ class ReactEvaluator:
             for cat, bs in sorted(cat_correct.items())
         }
 
-        # per-category success rates (simple & react)
-        cat_simple_ok: Dict[str, List[bool]] = {}
-        cat_react_ok: Dict[str, List[bool]] = {}
-        for r in results:
-            s_ok = bool(r.simple_trial and r.simple_trial.success)
-            r_ok = bool(r.react_trial and r.react_trial.success)
-            cat_simple_ok.setdefault(r.category, []).append(s_ok)
-            cat_react_ok.setdefault(r.category, []).append(r_ok)
-        per_cat_success_simple = {
+        # per-category goal rates (only over scored cases)
+        cat_simple_goal: Dict[str, List[bool]] = {}
+        cat_react_goal: Dict[str, List[bool]] = {}
+        for r in scored:
+            cat_simple_goal.setdefault(r.category, []).append(
+                bool(r.simple_trial.goal_achieved))
+            cat_react_goal.setdefault(r.category, []).append(
+                bool(r.react_trial.goal_achieved))
+        per_cat_goal_simple = {
             cat: round(sum(bs) / len(bs) * 100, 1)
-            for cat, bs in sorted(cat_simple_ok.items())
+            for cat, bs in sorted(cat_simple_goal.items())
         }
-        per_cat_success_react = {
+        per_cat_goal_react = {
             cat: round(sum(bs) / len(bs) * 100, 1)
-            for cat, bs in sorted(cat_react_ok.items())
+            for cat, bs in sorted(cat_react_goal.items())
         }
 
         # tool ordering accuracy
@@ -746,10 +982,15 @@ class ReactEvaluator:
         return ReactEvalReport(
             num_tests=len(results),
             routing_accuracy=round(routing_acc, 1),
-            simple_success_rate=round(s_rate, 1),
+            goal_cases_evaluated=n_scored,
+            simple_goal_rate=round(s_goal_rate, 1),
+            react_goal_rate=round(r_goal_rate, 1),
+            simple_failure_modes=s_fmodes,
+            react_failure_modes=r_fmodes,
+            simple_completion_rate=round(s_completion_rate, 1),
+            react_completion_rate=round(r_completion_rate, 1),
             simple_avg_latency_ms=round(
                 statistics.mean(s_lats), 1) if s_lats else 0,
-            react_success_rate=round(r_rate, 1),
             react_avg_latency_ms=round(
                 statistics.mean(r_lats), 1) if r_lats else 0,
             react_avg_steps=round(
@@ -759,8 +1000,8 @@ class ReactEvaluator:
             results=results,
             react_wins=react_wins, simple_wins=simple_wins, ties=ties,
             per_category_routing=per_cat_routing,
-            per_category_success_simple=per_cat_success_simple,
-            per_category_success_react=per_cat_success_react,
+            per_category_goal_simple=per_cat_goal_simple,
+            per_category_goal_react=per_cat_goal_react,
             tool_order_accuracy=order_rate,
             tool_order_tests_evaluated=len(order_results),
             paraphrase_routing_consistency=para_rate,

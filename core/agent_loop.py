@@ -312,7 +312,11 @@ class ReActAgentLoop:
                             trace.success = False
                             break
 
-                        seen_calls[call_key] = observation[:400]
+                        # Cache enough of the observation to actually be
+                        # useful when replayed by the dedup short-circuit.
+                        # The 400-char cap used to truncate everything past
+                        # the status header on data-bearing tool results.
+                        seen_calls[call_key] = observation[:1600]
 
                         trace.steps.append(AgentStep(
                             step_type=AgentStepType.ACTION,
@@ -578,7 +582,22 @@ User Query: {query}
         return "\n\n".join(lines)
 
     def _format_tool_result(self, result: Any) -> str:
-        """Format tool result for the scratchpad."""
+        """Format a tool result for the scratchpad and the dedup cache.
+
+        Read-only cluster tools (auth_list, pg_status, etc.) return an
+        OperationResult whose ``.message`` is a short status sentinel like
+        "✅ Action auth_list completed" while the actual payload lives in
+        ``.data``. If we surface only the message, the LLM sees nothing to
+        synthesise from on later iterations — and the dedup cache repeats
+        that same empty status when the same tool is re-invoked, producing
+        the "[Already called] X. Prior result: ✅ Action X completed" loop
+        that dominates the MAX_ITERATIONS failure mode.
+
+        The fix: when ``.message`` is short (likely a status sentinel) and
+        ``.data`` carries a non-trivial payload, append a truncated dump so
+        downstream observers — including the dedup cache — see the real
+        tool output.
+        """
         if isinstance(result, dict):
             # For OperationResult-like objects
             if "message" in result:
@@ -589,7 +608,25 @@ User Query: {query}
         elif isinstance(result, list):
             return json.dumps(result, indent=2, default=str)[:2000]
         elif hasattr(result, 'message'):
-            return result.message
+            msg = (result.message or "").strip()
+            data = getattr(result, 'data', None)
+            # _handle_cluster_action wraps the underlying tool payload as
+            # ``record.to_dict()``, where the real return value of the
+            # cluster_manager method lives under the "result" key. Pull
+            # that out when present; otherwise fall back to .data directly.
+            if isinstance(data, dict) and 'result' in data:
+                payload = data['result']
+            else:
+                payload = data
+            STATUS_SENTINEL_MAX = 80
+            if payload and len(msg) < STATUS_SENTINEL_MAX:
+                try:
+                    dump = json.dumps(payload, indent=2, default=str)[:1500]
+                    if dump.strip() and dump.strip() not in ('null', '{}', '[]'):
+                        return f"{msg}\n\nData:\n{dump}"
+                except Exception:
+                    pass
+            return msg or str(result)[:2000]
         elif hasattr(result, 'to_dict'):
             return json.dumps(result.to_dict(), indent=2, default=str)[:2000]
         return str(result)[:2000]

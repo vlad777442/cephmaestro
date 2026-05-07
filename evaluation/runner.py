@@ -67,10 +67,15 @@ def setup_logging(config: dict):
                         handlers=[logging.StreamHandler()])
 
 
-def create_agent(config: dict):
+def create_agent(config: dict, seed_test_data: bool = False):
     """
     Bootstrap the full LLMAgent with all dependencies, mirroring
     the cli.py → AgentService initialisation path.
+
+    ``seed_test_data`` only affects the legacy semantic-search benchmarks;
+    the ReAct/safety/anomaly evals don't use the seeded objects, so the
+    runner skips it by default to avoid an expensive index_pool() walk
+    (and the xattr contention that comes with it if two runners race).
     """
     from services.agent_service import AgentService
     from core.embedding_generator import EmbeddingGenerator
@@ -132,8 +137,10 @@ def create_agent(config: dict):
         agent_config=agent_config,
     )
 
-    # Seed test objects in RADOS for evaluation benchmarks
-    if rados_client:
+    # Seed test objects in RADOS for the legacy semantic-search benchmarks.
+    # Skipped unless explicitly requested — index_pool() is slow and the
+    # ReAct/safety/anomaly suites do not consult these objects.
+    if rados_client and seed_test_data:
         try:
             from evaluation.test_data_setup import setup_test_data
             created, indexed, errs = setup_test_data(
@@ -354,6 +361,10 @@ def main():
                         help="Skip CLI baseline in latency profiler")
     parser.add_argument("--no-ceph", action="store_true",
                         help="Exclude tests requiring live Ceph cluster")
+    parser.add_argument("--seed-test-data", action="store_true",
+                        help="Seed and re-index legacy semantic-search test "
+                             "objects in RADOS (slow; not used by ReAct, "
+                             "safety, or anomaly evals)")
     args = parser.parse_args()
 
     run_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -380,7 +391,7 @@ def main():
     console.print()
 
     t_start = time.time()
-    agent, rados_client = create_agent(config)
+    agent, rados_client = create_agent(config, seed_test_data=args.seed_test_data)
     include_ceph = not args.no_ceph
 
     if args.no_ceph and (run_all or args.react):

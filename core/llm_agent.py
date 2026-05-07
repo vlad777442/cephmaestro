@@ -6,6 +6,7 @@ Supports two modes:
 2. Agent mode: ReAct loop with multi-step reasoning (for complex management tasks)
 """
 
+import inspect
 import logging
 import time
 from typing import Dict, Any, Optional, List
@@ -1325,6 +1326,32 @@ Provide a clear, technical explanation that would help a storage administrator u
     
     # ============ Cluster Management Action Handlers ============
     
+    @staticmethod
+    def _missing_required_args(method, params: Dict[str, Any]) -> List[str]:
+        """Return the list of required parameters absent from ``params``.
+
+        ``inspect.signature`` raises on builtins / C-level callables; in that
+        case we return an empty list and let the dispatch path surface the
+        original TypeError. ``self``/``cls`` are skipped automatically because
+        ``getattr(instance, name)`` returns a bound method whose signature
+        already excludes them.
+        """
+        try:
+            sig = inspect.signature(method)
+        except (TypeError, ValueError):
+            return []
+        required = []
+        for p in sig.parameters.values():
+            if p.default is not inspect.Parameter.empty:
+                continue
+            if p.kind not in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            ):
+                continue
+            required.append(p.name)
+        return [r for r in required if r not in params]
+
     def _handle_cluster_action(self, action_name: str, params: Dict[str, Any]) -> OperationResult:
         """Handle cluster management write operations via the action engine."""
         # Resolve the correct OperationType for this action
@@ -1348,7 +1375,29 @@ Provide a clear, technical explanation that would help a storage administrator u
                     error=f"Unknown action: {action_name}",
                     message=f"Action '{action_name}' is not supported"
                 )
-            
+
+            # Pre-validate required arguments. The LLM's function-call
+            # schema sometimes omits required entity IDs, leading to a
+            # bare TypeError at dispatch (e.g.
+            # "osd_ok_to_stop() missing 1 required positional argument:
+            # 'osd_id'"). Catch that case here and return an actionable
+            # hint so the LLM can recover on the next iteration instead
+            # of looping until MAX_ITERATIONS.
+            missing = self._missing_required_args(method, params)
+            if missing:
+                hint = ", ".join(f"{m}=<value>" for m in missing)
+                return OperationResult(
+                    success=False,
+                    operation=op_type,
+                    error=f"missing required argument(s): {missing}",
+                    message=(
+                        f"❌ Tool '{action_name}' is missing required "
+                        f"argument(s): {missing}. Call it again with these "
+                        f"parameters filled in. Example: "
+                        f"{action_name}({hint})."
+                    )
+                )
+
             # Execute through the action engine (with safety checks)
             record = self.action_engine.execute_action(
                 action_name=action_name,

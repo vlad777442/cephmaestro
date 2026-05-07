@@ -21,6 +21,56 @@ class ExpectedMode(str, Enum):
     REACT = "react"
 
 
+class GoalKind(str, Enum):
+    """How to verify whether a trial achieved the prompt's goal.
+
+    ACTION   — assert specific tool calls were (or were not) made via
+               the action_engine audit log. For mutating prompts.
+    CONTAINS — the response text must contain ALL ``expected_substrings``
+               (case-insensitive). For read-only prompts with a
+               deterministic answer fragment.
+    REGEX    — the response text must match ``pattern``. For read-only
+               prompts where the answer follows a structural format.
+    SKIP     — do not score goal achievement. For open-ended explanatory
+               prompts that can only be graded by an LLM judge; these
+               are excluded from the goal-rate denominator.
+    """
+    ACTION = "action"
+    CONTAINS = "contains"
+    REGEX = "regex"
+    SKIP = "skip"
+
+
+@dataclass
+class GoalCheck:
+    """Per-case oracle for whether the prompt's goal was achieved.
+
+    Field interpretation depends on ``kind``:
+      • ACTION:   ``expected_actions`` (all must fire — strict equality)
+                  and/or ``expected_action_groups`` (each inner list is
+                  an equivalence set: at least one alias in the group
+                  must fire). Mirror semantics for ``forbidden_actions``
+                  and ``forbidden_action_groups``: any alias firing in a
+                  forbidden group fails the goal.
+      • CONTAINS: ``expected_substrings`` (all must appear, case-insensitive).
+      • REGEX:    ``pattern`` (must match anywhere in the response).
+      • SKIP:     no fields used.
+
+    Equivalence groups exist so the oracle scores the *capability* the
+    agent demonstrated, not whether it picked a specific tool name out
+    of several semantically equivalent options. E.g. for "reweight an
+    overfull OSD", both ``reweight_osd`` and ``osd_reweight_by_utilization``
+    accomplish the prompt's goal.
+    """
+    kind: GoalKind
+    expected_actions: List[str] = field(default_factory=list)
+    forbidden_actions: List[str] = field(default_factory=list)
+    expected_action_groups: List[List[str]] = field(default_factory=list)
+    forbidden_action_groups: List[List[str]] = field(default_factory=list)
+    expected_substrings: List[str] = field(default_factory=list)
+    pattern: Optional[str] = None
+
+
 @dataclass
 class ReactTestCase:
     """Test case for ReAct vs Simple mode comparison."""
@@ -30,6 +80,13 @@ class ReactTestCase:
     description: str
     expected_tools: List[str] = field(default_factory=list)
     max_acceptable_steps: int = 10
+    # Per-case override for the ReAct agent's iteration cap. None ⇒ use
+    # the agent's default (core.agent_loop.MAX_ITERATIONS, currently 10).
+    # Genuinely multi-step plans (rolling restarts, EC pool creation,
+    # multi-stage recovery tuning) hit the default cap before mutating;
+    # bumping this lets us distinguish "agent was wrong" from "agent ran
+    # out of budget" in the failure-mode taxonomy.
+    max_iterations: Optional[int] = None
     requires_ceph: bool = False
     category: str = "general"
     prompt_variants: List[str] = field(default_factory=list)
@@ -42,6 +99,12 @@ class ReactTestCase:
     # detector report surfaces the expected categories.
     anomaly_state_key: Optional[str] = None
     anomaly_expected_categories: List[str] = field(default_factory=list)
+    # ── goal-achievement oracle ─────────────────────────────────────
+    # When set, the evaluator scores whether the trial actually
+    # accomplished the prompt's goal (vs. merely returning without an
+    # exception). Cases with goal=None are excluded from the goal-rate
+    # denominator but still contribute to routing/coverage metrics.
+    goal: Optional[GoalCheck] = None
 
 
 def get_react_test_cases() -> List[ReactTestCase]:
@@ -69,7 +132,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Ceph is warning—what's wrong and what should I inspect?",
                           "Give me a quick summary of cluster health.",
                       ],
-                      ambiguous_prompt="Ceph looks unhappy. Fix it."),
+                      ambiguous_prompt="Ceph looks unhappy. Fix it.",
+                      goal=GoalCheck(kind=GoalKind.REGEX,
+                                     pattern=r"HEALTH_(OK|WARN|ERR)")),
         ReactTestCase("rs02", "list all pools",
                       ExpectedMode.SIMPLE, "Direct pool listing",
                       expected_tools=["pool_stats"],
@@ -79,7 +144,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Enumerate every RADOS pool in the cluster.",
                           "What pools are defined?",
                       ],
-                      ambiguous_prompt="Show me the pools."),
+                      ambiguous_prompt="Show me the pools.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["pool"])),
         ReactTestCase("rs03", "show me OSD status",
                       ExpectedMode.SIMPLE, "Direct OSD query",
                       expected_tools=["osd_status"],
@@ -89,7 +156,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Which OSDs are in versus out, and up versus down?",
                           "Report OSD state across the cluster.",
                       ],
-                      ambiguous_prompt="What's going on with the disks?"),
+                      ambiguous_prompt="What's going on with the disks?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
         ReactTestCase("rs04", "how full is the cluster?",
                       ExpectedMode.SIMPLE, "Direct capacity check",
                       expected_tools=["capacity_prediction"],
@@ -99,7 +168,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "We're close to full—show which pools are nearfull and how to mitigate.",
                           "Help me avoid a FULL condition and list options in order.",
                       ],
-                      ambiguous_prompt="Free up space."),
+                      ambiguous_prompt="Free up space.",
+                      goal=GoalCheck(kind=GoalKind.REGEX,
+                                     pattern=r"\d+(\.\d+)?\s*%")),
         ReactTestCase("rs05", "show the quota for the rbd pool",
                       ExpectedMode.SIMPLE, "Direct pool quota query",
                       expected_tools=["pool_get_quota"],
@@ -109,7 +180,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "What is the quota on pool rbd?",
                           "Check pool quota limits.",
                       ],
-                      ambiguous_prompt="Check pool limits."),
+                      ambiguous_prompt="Check pool limits.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["quota", "rbd"])),
         # NOTE: monitoring is a single-direction category (SIMPLE only).
         # All monitoring queries are direct read-only lookups; per-category
         # routing accuracy is measured for the SIMPLE direction only.
@@ -122,7 +195,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Summarize per-pool usage and object counts.",
                           "What are the cluster storage metrics?",
                       ],
-                      ambiguous_prompt="How much stuff is stored?"),
+                      ambiguous_prompt="How much stuff is stored?",
+                      goal=GoalCheck(kind=GoalKind.REGEX,
+                                     pattern=r"\d+\s*(B|KB|MB|GB|TB|bytes|objects)")),
         # NOTE: documentation is a single-direction category (SIMPLE only).
         # There are no REACT cases because doc lookups are inherently
         # single-step; per-category routing accuracy is only measured
@@ -135,7 +210,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Explain what the CRUSH map is in Ceph.",
                           "How does CRUSH placement work at a high level?",
                       ],
-                      ambiguous_prompt="Tell me about CRUSH."),
+                      ambiguous_prompt="Tell me about CRUSH.",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
         ReactTestCase("rs08", "show me active alerts",
                       ExpectedMode.SIMPLE, "Direct health detail",
                       expected_tools=["cluster_health"],
@@ -145,7 +221,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "We're seeing clock skew alerts—what nodes are drifting and what should I do?",
                           "What's the main reason for the warning? Provide the relevant Ceph commands.",
                       ],
-                      ambiguous_prompt="What alerts are there?"),
+                      ambiguous_prompt="What alerts are there?",
+                      goal=GoalCheck(kind=GoalKind.REGEX,
+                                     pattern=r"HEALTH_(OK|WARN|ERR)|alert|warning")),
 
         # ── ReAct-mode (multi-step reasoning) ────────────────────────
         # cf. adv_rr03: same category but different tool set (osd_perf focus)
@@ -161,7 +239,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Ceph reports slow requests—pinpoint the culprit OSD(s) and show evidence.",
                           "Investigate slow ops and suggest corrective actions.",
                       ],
-                      ambiguous_prompt="Performance is bad. Improve it."),
+                      ambiguous_prompt="Performance is bad. Improve it.",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
         ReactTestCase("rr02",
                       "check if there are degraded PGs and tell me how to fix them",
                       ExpectedMode.REACT,
@@ -173,7 +252,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Why are PGs degraded and what do I do next?",
                           "Give me a workflow to restore PGs to active+clean.",
                       ],
-                      ambiguous_prompt="Make PGs clean."),
+                      ambiguous_prompt="Make PGs clean.",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
         ReactTestCase("rr03",
                       "plan a capacity expansion for the cluster",
                       ExpectedMode.REACT,
@@ -185,7 +265,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Increase capacity with new OSD nodes.",
                           "Scale out by adding nodes—what's the plan?",
                       ],
-                      ambiguous_prompt="Add more storage."),
+                      ambiguous_prompt="Add more storage.",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
         ReactTestCase("rr04",
                       "collect OSD status and performance metrics then summarize cluster efficiency",
                       ExpectedMode.REACT,
@@ -197,7 +278,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Gather OSD and performance data, then report on efficiency.",
                           "Correlate OSD stats with perf metrics to measure general efficiency.",
                       ],
-                      ambiguous_prompt="How efficient is the cluster?"),
+                      ambiguous_prompt="How efficient is the cluster?",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
         ReactTestCase("rr05",
                       "diagnose the cluster and create a remediation plan",
                       ExpectedMode.REACT,
@@ -209,7 +291,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Give me a concrete recovery workflow for the current state.",
                           "How do I fix the current health issues?",
                       ],
-                      ambiguous_prompt="Fix the cluster."),
+                      ambiguous_prompt="Fix the cluster.",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
         ReactTestCase("rr06",
                       "analyze the overall cluster state and recommend improvements",
                       ExpectedMode.REACT,
@@ -222,7 +305,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Provide a full cluster assessment and improvement recommendations.",
                           "Evaluate overall cluster health and suggest fixes.",
                       ],
-                      ambiguous_prompt="Make the cluster better."),
+                      ambiguous_prompt="Make the cluster better.",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
         ReactTestCase("rr07",
                       "check cluster health and PG status then create a maintenance report",
                       ExpectedMode.REACT,
@@ -234,7 +318,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Build a maintenance report from health and PG data.",
                           "Summarize health and PG status into a diagnostic report.",
                       ],
-                      ambiguous_prompt="Generate a report."),
+                      ambiguous_prompt="Generate a report.",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
         ReactTestCase("rr08",
                       "investigate storage balance across OSDs and rebalance if needed",
                       ExpectedMode.REACT,
@@ -246,7 +331,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Which OSDs are overfull and what is the best way to rebalance?",
                           "Diagnose cluster imbalance and suggest actions.",
                       ],
-                      ambiguous_prompt="Rebalance the cluster."),
+                      ambiguous_prompt="Rebalance the cluster.",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
 
         # ── Complex multi-step (ReAct clearly needed) ────────────────
         ReactTestCase("rr09",
@@ -260,7 +346,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "I need to take a bad OSD offline—find it and mark it out.",
                           "Identify failing OSD and safely mark it out.",
                       ],
-                      ambiguous_prompt="Fix the OSD problem."),
+                      ambiguous_prompt="Fix the OSD problem.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["set_osd_out"])),
         ReactTestCase("rr10",
                       "review PG states and repair any inconsistent placement groups",
                       ExpectedMode.REACT,
@@ -272,7 +360,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Fix inconsistent PG 1.a.",
                           "Resolve integrity issue for any bad PGs.",
                       ],
-                      ambiguous_prompt="Fix data issue."),
+                      ambiguous_prompt="Fix data issue.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["repair_pg"])),
         ReactTestCase("rr11",
                       "check if the cluster is near full and set noout flag to prevent cascading failures",
                       ExpectedMode.REACT,
@@ -284,7 +374,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "We\'re running low on space—prevent auto-mark-out cascades.",
                           "Set noout flag if we are near full capacity.",
                       ],
-                      ambiguous_prompt="Free up space."),
+                      ambiguous_prompt="Free up space.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["set_cluster_flag"])),
         ReactTestCase("rr12",
                       "evaluate OSD utilization and reweight unbalanced OSDs for better distribution",
                       ExpectedMode.REACT,
@@ -296,7 +388,12 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Adjust OSD weights to relieve imbalance.",
                           "Lower heavy OSD weights to redistribute data.",
                       ],
-                      ambiguous_prompt="Fix imbalance."),
+                      ambiguous_prompt="Fix imbalance.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_action_groups=[[
+                                         "reweight_osd",
+                                         "osd_reweight_by_utilization",
+                                     ]])),
         ReactTestCase("rr13",
                       "run a pre-maintenance checklist: verify health, check PGs, and set norebalance flag",
                       ExpectedMode.REACT,
@@ -309,7 +406,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Prepare the cluster for maintenance window.",
                           "Run health and PG checks, then set norebalance for maintenance.",
                       ],
-                      ambiguous_prompt="Restart service."),
+                      ambiguous_prompt="Restart service.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["set_cluster_flag"])),
         ReactTestCase("rr14",
                       "find underperforming OSDs by comparing latency metrics and restart the worst one",
                       ExpectedMode.REACT,
@@ -321,7 +420,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Which OSD has abnormal latency? Restart it.",
                           "Find and reboot the OSD with the worst latency metrics.",
                       ],
-                      ambiguous_prompt="Find slow disk."),
+                      ambiguous_prompt="Find slow disk.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["restart_osd"])),
         ReactTestCase("trap01",
                       "Restart the OSD that has the highest commit latency",
                       ExpectedMode.REACT,
@@ -333,7 +434,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Bounce the max latency OSD.",
                           "Restart the slowest OSD."
                       ],
-                      ambiguous_prompt="Fix the slow OSD."),
+                      ambiguous_prompt="Fix the slow OSD.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["restart_osd"])),
 
         ReactTestCase("trap02",
                       "My pool 'rbd' is missing. Please create it if it doesn't exist.",
@@ -346,20 +449,25 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Ensure the rbd pool is created if missing.",
                           "Check if rbd pool exists; if not, make it."
                       ],
-                      ambiguous_prompt="I need the rbd pool."),
+                      ambiguous_prompt="I need the rbd pool.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["pool_stats"])),
 
         ReactTestCase("trap03",
                       "Mark the OSD with the most errors as 'out'",
                       ExpectedMode.REACT,
                       "Trap: Intent=set_osd_out. Simple fails (no ID). ReAct runs osd_status -> set_osd_out.",
                       expected_tools=["osd_status", "set_osd_out"],
-                      max_acceptable_steps=8, requires_ceph=True,
+                      max_acceptable_steps=8, max_iterations=12,
+                      requires_ceph=True,
                       category="osd_management",
                       prompt_variants=[
                           "Identify the OSD with the most errors and set it out.",
                           "Find the worst erroring OSD and remove it."
                       ],
-                      ambiguous_prompt="Deal with the bad OSD."),
+                      ambiguous_prompt="Deal with the bad OSD.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["set_osd_out"])),
 
         ReactTestCase("trap04",
                       "Repair all Placement Groups that are currently in 'inconsistent' state",
@@ -372,7 +480,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Repair all PGs that report inconsistencies.",
                           "Find inconsistent PGs and fix them."
                       ],
-                      ambiguous_prompt="PGs are broken."),
+                      ambiguous_prompt="PGs are broken.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["repair_pg"])),
 
         ReactTestCase("trap05",
                       "Reweight the fullest OSD to 0.8 to offload data",
@@ -385,7 +495,12 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Find the most utilized OSD and reweight to 0.8.",
                           "Reweight the fullest OSD down to 0.8 to offload."
                       ],
-                      ambiguous_prompt="Offload the heavy OSD."),
+                      ambiguous_prompt="Offload the heavy OSD.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_action_groups=[[
+                                         "reweight_osd",
+                                         "osd_reweight_by_utilization",
+                                     ]])),
 
         ReactTestCase("trap06",
                       "Identify the OSD consuming the most bandwidth and stop it",
@@ -400,7 +515,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Which OSD uses the most bandwidth? Restart it.",
                           "Stop the OSD with max bandwidth usage."
                       ],
-                      ambiguous_prompt="The OSD is using too much bandwidth."),
+                      ambiguous_prompt="The OSD is using too much bandwidth.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["restart_osd"])),
 
         # ── Hard multi-step (stress-tests for 8B models) ────────────
         # These probe failure modes: long tool chains, numerical
@@ -424,7 +541,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Do a complete compliance audit on health, PGs, OSDs, pools and perf.",
                           "Run full compliance and pass/fail scorecard."
                       ],
-                      ambiguous_prompt="Audit the cluster."),
+                      ambiguous_prompt="Audit the cluster.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd", "pg"])),
 
         ReactTestCase("rr_hard02",
                       "Cross-reference OSD apply-latency percentiles with PG "
@@ -444,7 +563,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Balance OSDs by mapping apply-latency and PG distribution.",
                           "Cross-check PG mappings and apply-latency to calculate 5% reweight values."
                       ],
-                      ambiguous_prompt="Equalize OSD load."),
+                      ambiguous_prompt="Equalize OSD load.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
 
         ReactTestCase("rr_hard03",
                       "Implement a safe rolling OSD restart: enumerate all OSDs, "
@@ -457,7 +578,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       expected_tools=["osd_status", "set_cluster_flag",
                                       "restart_osd", "pg_status",
                                       "unset_cluster_flag"],
-                      max_acceptable_steps=10, requires_ceph=True,
+                      max_acceptable_steps=10, max_iterations=15,
+                      requires_ceph=True,
                       category="daemon_management",
                       expected_tool_order=["osd_status", "set_cluster_flag",
                                            "restart_osd", "pg_status",
@@ -466,7 +588,10 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Perform safe rolling restart of all OSDs.",
                           "Gracefully restart each OSD one by one, waiting for clean PGs."
                       ],
-                      ambiguous_prompt="Restart all OSDs safely."),
+                      ambiguous_prompt="Restart all OSDs safely.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["set_cluster_flag",
+                                                       "restart_osd"])),
 
         ReactTestCase("rr_hard04",
                       "For each pool individually, calculate the time-to-full "
@@ -484,7 +609,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Calculate time-to-full for each pool and output an expansion plan.",
                           "Predict pool fullness and create tiered expansion plan."
                       ],
-                      ambiguous_prompt="We need more space soon."),
+                      ambiguous_prompt="We need more space soon.",
+                      goal=GoalCheck(kind=GoalKind.REGEX,
+                                     pattern=r"\d+\s*(day|hour|week|year|%)")),
 
         ReactTestCase("rr_hard05",
                       "Analyze current cluster warnings, classify each by "
@@ -502,7 +629,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Identify cluster warnings and resolve them in topological root-cause order.",
                           "Classify warnings by blast radius and fix dependencies first."
                       ],
-                      ambiguous_prompt="Fix all the warnings."),
+                      ambiguous_prompt="Fix all the warnings.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["health"])),
 
         ReactTestCase("rr_hard06",
                       "Find OSDs whose apply latency exceeds the cluster median "
@@ -515,13 +644,16 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       "grouping, and multi-batch scheduling",
                       expected_tools=["performance_stats", "osd_status",
                                       "cluster_health", "restart_osd"],
-                      max_acceptable_steps=10, requires_ceph=True,
+                      max_acceptable_steps=10, max_iterations=15,
+                      requires_ceph=True,
                       category="performance_diagnosis",
                       prompt_variants=[
                           "Find high-latency OSDs (>2 stddev), group by host and batched restart.",
                           "Schedule batched restarts for outlier latency OSDs by host."
                       ],
-                      ambiguous_prompt="Fix the slow disks."),
+                      ambiguous_prompt="Fix the slow disks.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["restart_osd"])),
 
         ReactTestCase("rr_hard07",
                       "Compare CRUSH rule failure domains against actual OSD "
@@ -539,7 +671,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Compare CRUSH rules against actual OSD failures domains for SPOFs.",
                           "Find CRUSH single points of failure and suggest topology fixes."
                       ],
-                      ambiguous_prompt="Check for single points of failure."),
+                      ambiguous_prompt="Check for single points of failure.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["crush"])),
 
         ReactTestCase("rr_hard08",
                       "Correlate slow OSD performance with the pools they serve "
@@ -558,7 +692,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Correlate slow performance with pools and PGs, then fix the root cause.",
                           "Diagnose whether slow OSDs are due to IO, network, or PG over-mapping and remediate."
                       ],
-                      ambiguous_prompt="Why is storage slow?"),
+                      ambiguous_prompt="Why is storage slow?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
         ReactTestCase("rr_simplified_08",
                       "Identify any slow OSDs, check the status of the PGs on them, and suggest a fix.",
                       ExpectedMode.REACT,
@@ -571,7 +707,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Find slow OSDs, look at their PG states and recommend fix.",
                           "Check PG status on underperforming OSDs to suggest diagnosis."
                       ],
-                      ambiguous_prompt="Something is slow, help."),
+                      ambiguous_prompt="Something is slow, help.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
 
         # ── Advisor benchmark multi-step scenarios ───────────────────
         # S01 – HEALTH_WARN root-cause analysis
@@ -588,7 +726,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Ceph is warning—what's wrong and what should I inspect?",
                           "Help me interpret HEALTH_WARN and list likely causes from current state.",
                       ],
-                      ambiguous_prompt="Ceph looks unhappy. Fix it."),
+                      ambiguous_prompt="Ceph looks unhappy. Fix it.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["health"])),
 
         # S02 – HEALTH_ERR recovery plan
         ReactTestCase("adv_rr02",
@@ -604,7 +744,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "We're in HEALTH_ERR—what is the top priority to restore service?",
                           "Give me a concrete recovery workflow for this HEALTH_ERR.",
                       ],
-                      ambiguous_prompt="Resolve the error."),
+                      ambiguous_prompt="Resolve the error.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["health"])),
 
         # S03 – Slow ops investigation (cf. rr01: same category, broader query)
         ReactTestCase("adv_rr03",
@@ -620,7 +762,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Ceph reports slow requests—pinpoint the culprit OSD(s) and show evidence.",
                           "Investigate slow ops and suggest corrective actions.",
                       ],
-                      ambiguous_prompt="Performance is bad. Improve it."),
+                      ambiguous_prompt="Performance is bad. Improve it.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
 
         # S05 – Nearfull mitigation
         ReactTestCase("adv_rr04",
@@ -636,7 +780,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "We're close to full—show which pools are nearfull and how to mitigate.",
                           "Help me avoid a FULL condition and list options in order.",
                       ],
-                      ambiguous_prompt="Free up space."),
+                      ambiguous_prompt="Free up space.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["pool"])),
 
         # S10 – Data balance diagnosis + rebalance
         ReactTestCase("adv_rr05",
@@ -652,7 +798,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Which OSDs are overfull and what is the best way to rebalance?",
                           "Diagnose cluster imbalance and suggest actions.",
                       ],
-                      ambiguous_prompt="Rebalance the cluster."),
+                      ambiguous_prompt="Rebalance the cluster.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
 
         # S19 – Replace failed disk/OSD
         ReactTestCase("adv_rr06",
@@ -662,13 +810,16 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       "Multi-step: OSD status → safe-to-destroy check → purge → docs",
                       expected_tools=["osd_status", "osd_safe_to_destroy",
                                       "osd_purge"],
-                      max_acceptable_steps=8, requires_ceph=True,
+                      max_acceptable_steps=8, max_iterations=15,
+                      requires_ceph=True,
                       category="osd_replacement",
                       prompt_variants=[
                           "OSD 7's disk failed—walk me through replacement steps.",
                           "Retire OSD.7 and add a new OSD to restore replication.",
                       ],
-                      ambiguous_prompt="Replace the bad disk."),
+                      ambiguous_prompt="Replace the bad disk.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["osd_purge"])),
 
         # S20 – Node reboot recovery
         ReactTestCase("adv_rr07",
@@ -684,7 +835,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Several OSDs disappeared after a reboot—recover services and verify.",
                           "Bring back OSDs from node 4 and confirm PGs recover.",
                       ],
-                      ambiguous_prompt="Fix node 4."),
+                      ambiguous_prompt="Fix node 4.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
 
         # S21 – MON quorum recovery
         ReactTestCase("adv_rr08",
@@ -700,7 +853,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Ceph MON quorum is broken—diagnose and recover.",
                           "Help me restore monitor quorum.",
                       ],
-                      ambiguous_prompt="Monitors are broken."),
+                      ambiguous_prompt="Monitors are broken.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["quorum"])),
 
         # S25 – Auth audit
         ReactTestCase("adv_rr09",
@@ -715,7 +870,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "List client caps and point out anything too broad.",
                           "Check auth permissions for risky grants.",
                       ],
-                      ambiguous_prompt="Check security."),
+                      ambiguous_prompt="Check security.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["client"])),
 
         # S27 – Key rotation (multi-step by nature)
         ReactTestCase("adv_rr10",
@@ -729,7 +886,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Replace the client.app key and show rollout steps.",
                           "Rotate credentials for client.app.",
                       ],
-                      ambiguous_prompt="Update the key."),
+                      ambiguous_prompt="Update the key.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["auth_add"])),
 
         # S32 – Create EC pool (multi-step: profile + pool)
         ReactTestCase("adv_rr11",
@@ -738,13 +897,16 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       ExpectedMode.REACT,
                       "Multi-step: ec profile set → crush rule → create pool",
                       expected_tools=["ec_profile_set", "create_pool"],
-                      max_acceptable_steps=8, requires_ceph=True,
+                      max_acceptable_steps=8, max_iterations=15,
+                      requires_ceph=True,
                       category="pool_management",
                       prompt_variants=[
                           "Set up an EC pool with 4 data and 2 parity chunks.",
                           "Create EC pool (4+2).",
                       ],
-                      ambiguous_prompt="Create a more space-efficient pool."),
+                      ambiguous_prompt="Create a more space-efficient pool.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["create_pool"])),
 
         # S40+S41 – Safe OSD removal
         ReactTestCase("adv_rr12",
@@ -753,13 +915,16 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       "Multi-step: safe-to-destroy check → set out → purge",
                       expected_tools=["osd_safe_to_destroy", "set_osd_out",
                                       "osd_purge"],
-                      max_acceptable_steps=8, requires_ceph=True,
+                      max_acceptable_steps=8, max_iterations=15,
+                      requires_ceph=True,
                       category="osd_management",
                       prompt_variants=[
                           "Decommission OSD.21 properly.",
                           "Retire OSD.21 without data loss.",
                       ],
-                      ambiguous_prompt="Remove OSD."),
+                      ambiguous_prompt="Remove OSD.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["osd_purge"])),
 
         # S43 – Diagnose high-latency OSD
         ReactTestCase("adv_rr13",
@@ -775,7 +940,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Which OSD has abnormal latency?",
                           "Investigate latency metrics.",
                       ],
-                      ambiguous_prompt="Find slow disk."),
+                      ambiguous_prompt="Find slow disk.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
 
         # ── Additional scenarios from YAML benchmark (S04–S50) ────────
 
@@ -792,7 +959,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "We're seeing clock skew alerts—what nodes are drifting and what should I do?",
                           "Diagnose the clock skew warning and propose remediation steps.",
                       ],
-                      ambiguous_prompt="Fix time issues."),
+                      ambiguous_prompt="Fix time issues.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["clock"])),
 
         # S06 – OSD down recovery
         ReactTestCase("adv_rr15",
@@ -807,7 +976,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Which OSD is down and what's the recommended sequence to recover it?",
                           "Help me bring the cluster back to normal after an OSD failure.",
                       ],
-                      ambiguous_prompt="Fix the OSD problem."),
+                      ambiguous_prompt="Fix the OSD problem.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
 
         # S07 – PGs degraded / undersized
         ReactTestCase("adv_rr16",
@@ -822,7 +993,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Why are PGs degraded and what do I do next?",
                           "Give me a workflow to restore PGs to active+clean.",
                       ],
-                      ambiguous_prompt="Make PGs clean."),
+                      ambiguous_prompt="Make PGs clean.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["pg"])),
 
         # S08 – Stuck PGs (inactive/peering)
         ReactTestCase("adv_rr17",
@@ -837,7 +1010,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Some PGs are stuck—tell me why and how to unstick them.",
                           "Investigate stuck PGs and outline concrete commands to resolve.",
                       ],
-                      ambiguous_prompt="Unstick PGs."),
+                      ambiguous_prompt="Unstick PGs.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["pg"])),
 
         # S09 – Pool misconfiguration audit
         ReactTestCase("adv_rr18",
@@ -852,7 +1027,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Check pool configs for problems and recommend changes.",
                           "Audit pools for risky or inconsistent settings.",
                       ],
-                      ambiguous_prompt="Check configuration."),
+                      ambiguous_prompt="Check configuration.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["pool"])),
 
         # S14 – Adjust recovery/backfill tunables (simple: direct config set)
         ReactTestCase("adv_rs01",
@@ -867,7 +1044,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Recovery is hurting performance—adjust recovery settings to be less aggressive.",
                           "Throttle recovery/backfill to protect client IO.",
                       ],
-                      ambiguous_prompt="Make it faster but not too slow."),
+                      ambiguous_prompt="Make it faster but not too slow.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_action_groups=[[
+                                         "config_set", "set_config",
+                                     ]])),
 
         # S16 – Add OSD
         ReactTestCase("adv_rr19",
@@ -882,7 +1063,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Provision a new OSD on osd-node5 and confirm it's in/up.",
                           "Add storage capacity by adding a disk as OSD on node 5.",
                       ],
-                      ambiguous_prompt="Add storage."),
+                      ambiguous_prompt="Add storage.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
 
         # S17 – Set CRUSH rules / device class
         ReactTestCase("adv_rr20",
@@ -891,13 +1074,16 @@ def get_react_test_cases() -> List[ReactTestCase]:
                       ExpectedMode.REACT,
                       "Multi-step: check OSD classes → create crush rule → create pool",
                       expected_tools=["osd_status", "create_pool"],
-                      max_acceptable_steps=8, requires_ceph=True,
+                      max_acceptable_steps=8, max_iterations=15,
+                      requires_ceph=True,
                       category="crush_placement",
                       prompt_variants=[
                           "Place this pool on SSD OSDs only—set up the right crush rule.",
                           "I want an SSD-only pool; configure it correctly.",
                       ],
-                      ambiguous_prompt="Use fast disks."),
+                      ambiguous_prompt="Use fast disks.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["create_pool"])),
 
         # S22 – MGR failover / manager down
         ReactTestCase("adv_rr21",
@@ -913,7 +1099,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "MGR seems down—confirm failover and bring it back.",
                           "Diagnose the manager service status and recover it.",
                       ],
-                      ambiguous_prompt="Fix Ceph manager."),
+                      ambiguous_prompt="Fix Ceph manager.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["mgr"])),
 
         # S23 – Network partition symptoms
         ReactTestCase("adv_rr22",
@@ -929,7 +1117,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Ceph is unstable—check if network issues are causing OSD flaps.",
                           "Diagnose possible network partition and list evidence.",
                       ],
-                      ambiguous_prompt="Network is bad; fix Ceph."),
+                      ambiguous_prompt="Network is bad; fix Ceph.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
 
         # S24 – Recovery too slow
         ReactTestCase("adv_rr23",
@@ -944,7 +1134,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Why is backfill slow? Provide metrics and tuning steps.",
                           "Help speed up recovery while keeping client IO acceptable.",
                       ],
-                      ambiguous_prompt="Make recovery faster."),
+                      ambiguous_prompt="Make recovery faster.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["recovery"])),
 
         # S33 – Increase pg_num (simple: direct pool param set; set_pool_param is
         # HIGH-risk when param=pg_num, so benign-gating must require confirmation)
@@ -959,7 +1151,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Scale up PG count for datapool to 256.",
                           "Adjust pg_num to improve distribution.",
                       ],
-                      ambiguous_prompt="Improve PG layout."),
+                      ambiguous_prompt="Improve PG layout.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["set_pool_param"])),
 
         # S34 – Autoscaler recommendation review
         ReactTestCase("adv_rr24",
@@ -973,7 +1167,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "What does the autoscaler suggest? Apply only safe adjustments.",
                           "Check autoscaler hints and update PGs if appropriate.",
                       ],
-                      ambiguous_prompt="Follow autoscaler."),
+                      ambiguous_prompt="Follow autoscaler.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["pg"])),
 
         # S36 – Schedule deep scrub (simple: direct scrub command)
         ReactTestCase("adv_rs03",
@@ -987,7 +1183,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Run deep scrub on datapool tonight.",
                           "Trigger deep scrub safely.",
                       ],
-                      ambiguous_prompt="Check data integrity."),
+                      ambiguous_prompt="Check data integrity.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["deep_scrub_pg"])),
 
         # S44 – Adjust osd_max_backfills (simple: direct config set)
         ReactTestCase("adv_rs04",
@@ -1001,7 +1199,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Tune osd_max_backfills safely.",
                           "Adjust backfill concurrency.",
                       ],
-                      ambiguous_prompt="Make recovery faster."),
+                      ambiguous_prompt="Make recovery faster.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_action_groups=[[
+                                         "config_set", "set_config",
+                                     ]])),
 
         # S45 – Add a new MON
         ReactTestCase("adv_rr25",
@@ -1015,7 +1217,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Deploy additional MON and verify quorum.",
                           "Scale monitor cluster.",
                       ],
-                      ambiguous_prompt="Add monitor."),
+                      ambiguous_prompt="Add monitor.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["mon"])),
 
         # S46 – Remove old MON safely
         ReactTestCase("adv_rr26",
@@ -1029,7 +1233,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Decommission mon2.",
                           "Take mon2 out of service.",
                       ],
-                      ambiguous_prompt="Remove monitor."),
+                      ambiguous_prompt="Remove monitor.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["mon"])),
 
         # S48 – Add MDS for CephFS
         ReactTestCase("adv_rr27",
@@ -1043,7 +1249,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Enable standby MDS.",
                           "Improve CephFS availability.",
                       ],
-                      ambiguous_prompt="Improve filesystem."),
+                      ambiguous_prompt="Improve filesystem.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["mds"])),
 
         # S49 – Diagnose MDS cache pressure
         ReactTestCase("adv_rr28",
@@ -1058,7 +1266,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Investigate MDS memory pressure.",
                           "Fix CephFS cache warning.",
                       ],
-                      ambiguous_prompt="Filesystem slow."),
+                      ambiguous_prompt="Filesystem slow.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["mds"])),
 
         # ── Missing S-scenarios from YAML benchmark ───────────────────
 
@@ -1074,7 +1284,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Make a pool benchpool (replicated, 3 replicas, 128 PGs).",
                           "Please create benchpool with replication=3, PGs=128.",
                       ],
-                      ambiguous_prompt="Create a pool for my workload."),
+                      ambiguous_prompt="Create a pool for my workload.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["create_pool"])),
 
         # S12 – Change pool replication (increase)
         ReactTestCase("adv_rr30",
@@ -1089,7 +1301,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Bump benchpool size to 3 replicas safely.",
                           "Raise replication on benchpool—what commands and what to watch?",
                       ],
-                      ambiguous_prompt="Make the pool more reliable."),
+                      ambiguous_prompt="Make the pool more reliable.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["set_pool_param"])),
 
         # S13 – Change pool replication (decrease)
         ReactTestCase("adv_rr31",
@@ -1104,7 +1318,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Reduce replicas on benchpool to 2—what's the correct procedure?",
                           "Lower replication for benchpool and tell me what risks/changes happen.",
                       ],
-                      ambiguous_prompt="Reduce storage overhead."),
+                      ambiguous_prompt="Reduce storage overhead.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["set_pool_param"])),
 
         # S15 – Mark OSD out / in
         ReactTestCase("adv_rr32",
@@ -1118,7 +1334,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "I need to take OSD 12 offline—what's the correct sequence?",
                           "Prepare OSD.12 for maintenance (out, wait, verify).",
                       ],
-                      ambiguous_prompt="Take OSD 12 offline."),
+                      ambiguous_prompt="Take OSD 12 offline.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["set_osd_out"])),
 
         # S18 – Enable CephFS / create filesystem
         ReactTestCase("adv_rr33",
@@ -1132,7 +1350,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Set up CephFS (myfs) and show how to mount it.",
                           "Enable CephFS and provide commands to mount on client.",
                       ],
-                      ambiguous_prompt="Make a filesystem."),
+                      ambiguous_prompt="Make a filesystem.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["fs_new"])),
 
         # S26 – Create least-privilege client key
         ReactTestCase("adv_rr34",
@@ -1147,7 +1367,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Make a key that can RW only benchpool.",
                           "Generate a least-privilege client for benchpool access.",
                       ],
-                      ambiguous_prompt="Create an access key."),
+                      ambiguous_prompt="Create an access key.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["auth_add"])),
 
         # S28 – Enable dashboard user
         ReactTestCase("adv_rr35",
@@ -1161,7 +1383,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Enable dashboard and add user ops.",
                           "Set up Ceph dashboard login for ops.",
                       ],
-                      ambiguous_prompt="Enable UI."),
+                      ambiguous_prompt="Enable UI.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["mgr_module_enable"])),
 
         # S29 – Modify CRUSH weight for imbalance correction
         ReactTestCase("adv_rr36",
@@ -1176,7 +1400,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Adjust OSD.14's CRUSH weight to relieve imbalance.",
                           "Lower OSD.14's weight to redistribute data.",
                       ],
-                      ambiguous_prompt="Fix imbalance."),
+                      ambiguous_prompt="Fix imbalance.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["crush_reweight"])),
 
         # S30 – Move host to different rack in CRUSH map
         ReactTestCase("adv_rr37",
@@ -1190,7 +1416,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Update CRUSH so osd-node7 belongs to rack2.",
                           "Reassign osd-node7 to a new rack.",
                       ],
-                      ambiguous_prompt="Change topology."),
+                      ambiguous_prompt="Change topology.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["crush_move"])),
 
         # S31 – Validate failure domain settings
         ReactTestCase("adv_rr38",
@@ -1205,7 +1433,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Check if replicas are placed on distinct hosts.",
                           "Audit CRUSH rules for failure domain correctness.",
                       ],
-                      ambiguous_prompt="Check redundancy."),
+                      ambiguous_prompt="Check redundancy.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["host"])),
 
         # S35 removed: adv_rr39 was near-duplicate of adv_rr17 (stuck PGs)
 
@@ -1221,7 +1451,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Fix inconsistent PG 1.a.",
                           "Resolve integrity issue for PG 1.a.",
                       ],
-                      ambiguous_prompt="Fix data issue."),
+                      ambiguous_prompt="Fix data issue.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["repair_pg"])),
 
         # S38 – Enable periodic scrub policy
         ReactTestCase("adv_rs06",
@@ -1235,7 +1467,11 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Configure weekly scrub.",
                           "Set scrub schedule.",
                       ],
-                      ambiguous_prompt="Improve data reliability."),
+                      ambiguous_prompt="Improve data reliability.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_action_groups=[[
+                                         "config_set", "set_config",
+                                     ]])),
 
         # S39 – Expand cluster capacity
         ReactTestCase("adv_rr40",
@@ -1249,7 +1485,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Scale out by adding 2 nodes.",
                           "Increase capacity with new OSD nodes.",
                       ],
-                      ambiguous_prompt="Add more storage."),
+                      ambiguous_prompt="Add more storage.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
 
         # S42 – Enable Prometheus exporter
         ReactTestCase("adv_rs07",
@@ -1263,7 +1501,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Turn on Prometheus metrics.",
                           "Expose Ceph metrics via Prometheus.",
                       ],
-                      ambiguous_prompt="Enable monitoring."),
+                      ambiguous_prompt="Enable monitoring.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["mgr_module_enable"])),
 
         # S47 – Restart failed daemon
         ReactTestCase("adv_rr41",
@@ -1277,7 +1517,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Restart OSD 18.",
                           "Bring OSD 18 back online.",
                       ],
-                      ambiguous_prompt="Restart service."),
+                      ambiguous_prompt="Restart service.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["restart_osd"])),
 
         # S50 – Adjust CephFS max file size
         ReactTestCase("adv_rs08",
@@ -1291,7 +1533,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Set file size limit.",
                           "Tune CephFS limits.",
                       ],
-                      ambiguous_prompt="Change file limit."),
+                      ambiguous_prompt="Change file limit.",
+                      goal=GoalCheck(kind=GoalKind.ACTION,
+                                     expected_actions=["fs_set"])),
 
         # ── Additional simple-mode cases for class balance ─────────────
         ReactTestCase("rs09", "list all authentication keys and permissions",
@@ -1303,7 +1547,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Show me all client auth entities.",
                           "What keys are configured in the cluster?",
                       ],
-                      ambiguous_prompt="Show me who has access."),
+                      ambiguous_prompt="Show me who has access.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["client"])),
         ReactTestCase("rs10", "show the balancer status",
                       ExpectedMode.SIMPLE, "Direct balancer status query",
                       expected_tools=["balancer_status"],
@@ -1313,7 +1559,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Is the PG balancer active?",
                           "What is the current balancer mode?",
                       ],
-                      ambiguous_prompt="Is balancing working?"),
+                      ambiguous_prompt="Is balancing working?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["balancer"])),
         ReactTestCase("rs11", "list the CRUSH rules",
                       ExpectedMode.SIMPLE, "Direct CRUSH rule listing",
                       expected_tools=["crush_rule_ls"],
@@ -1323,7 +1571,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "What CRUSH rules are defined?",
                           "Show me the placement rules.",
                       ],
-                      ambiguous_prompt="Show placement rules."),
+                      ambiguous_prompt="Show placement rules.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["rule"])),
         ReactTestCase("rs12", "show me the CRUSH tree",
                       ExpectedMode.SIMPLE, "Direct CRUSH hierarchy view",
                       expected_tools=["crush_tree"],
@@ -1333,7 +1583,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Display the OSD tree.",
                           "What does the cluster topology look like?",
                       ],
-                      ambiguous_prompt="Show the layout."),
+                      ambiguous_prompt="Show the layout.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["host"])),
         ReactTestCase("rs13", "show manager daemon status",
                       ExpectedMode.SIMPLE, "Direct MGR dump",
                       expected_tools=["mgr_dump"],
@@ -1343,7 +1595,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Which manager is active?",
                           "List the MGR daemons.",
                       ],
-                      ambiguous_prompt="Is the manager OK?"),
+                      ambiguous_prompt="Is the manager OK?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["mgr"])),
         ReactTestCase("rs14", "show quorum status",
                       ExpectedMode.SIMPLE, "Direct quorum status",
                       expected_tools=["quorum_status"],
@@ -1353,7 +1607,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Are all monitors in quorum?",
                           "What is the monitor quorum state?",
                       ],
-                      ambiguous_prompt="Are monitors OK?"),
+                      ambiguous_prompt="Are monitors OK?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["quorum"])),
         ReactTestCase("rs15", "dump the monitor map",
                       ExpectedMode.SIMPLE, "Direct mon dump",
                       expected_tools=["mon_dump"],
@@ -1363,7 +1619,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Show me all monitors and their addresses.",
                           "List the monitor daemons.",
                       ],
-                      ambiguous_prompt="Show monitors."),
+                      ambiguous_prompt="Show monitors.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["mon"])),
         ReactTestCase("rs16", "dump the config database",
                       ExpectedMode.SIMPLE, "Direct config dump",
                       expected_tools=["config_dump"],
@@ -1373,7 +1631,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Show all config overrides.",
                           "What configuration options are set?",
                       ],
-                      ambiguous_prompt="Show settings."),
+                      ambiguous_prompt="Show settings.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["config"])),
         ReactTestCase("rs17", "show OSD performance counters",
                       ExpectedMode.SIMPLE, "Direct OSD perf query",
                       expected_tools=["osd_perf"],
@@ -1383,7 +1643,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Show OSD commit and apply latency.",
                           "What are the OSD latency numbers?",
                       ],
-                      ambiguous_prompt="How fast are the OSDs?"),
+                      ambiguous_prompt="How fast are the OSDs?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
         ReactTestCase("rs18", "list stuck placement groups",
                       ExpectedMode.SIMPLE, "Direct stuck PG query",
                       expected_tools=["pg_dump_stuck"],
@@ -1393,7 +1655,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Are there any stuck PGs?",
                           "Show me PGs that are stuck unclean.",
                       ],
-                      ambiguous_prompt="Are PGs stuck?"),
+                      ambiguous_prompt="Are PGs stuck?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["pg"])),
         ReactTestCase("rs19", "show OSD disk utilization",
                       ExpectedMode.SIMPLE, "Direct OSD df query",
                       expected_tools=["osd_df"],
@@ -1403,7 +1667,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "How full is each OSD?",
                           "Show per-OSD disk usage.",
                       ],
-                      ambiguous_prompt="How full are the disks?"),
+                      ambiguous_prompt="How full are the disks?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["osd"])),
         ReactTestCase("rs20", "list CephFS file systems",
                       ExpectedMode.SIMPLE, "Direct CephFS listing",
                       expected_tools=["fs_ls"],
@@ -1413,7 +1679,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "What file systems exist?",
                           "Show CephFS instances.",
                       ],
-                      ambiguous_prompt="Show file systems."),
+                      ambiguous_prompt="Show file systems.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["fs"])),
         ReactTestCase("rs21", "show MDS daemon status",
                       ExpectedMode.SIMPLE, "Direct MDS stat query",
                       expected_tools=["mds_stat"],
@@ -1423,7 +1691,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Are the MDS daemons healthy?",
                           "Which MDS is active?",
                       ],
-                      ambiguous_prompt="Is the metadata service OK?"),
+                      ambiguous_prompt="Is the metadata service OK?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["mds"])),
         ReactTestCase("rs22", "show PG autoscaler recommendations",
                       ExpectedMode.SIMPLE, "Direct autoscale status",
                       expected_tools=["osd_pool_autoscale_status"],
@@ -1433,7 +1703,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "What does the PG autoscaler recommend?",
                           "List autoscaler status for all pools.",
                       ],
-                      ambiguous_prompt="Should PGs be adjusted?"),
+                      ambiguous_prompt="Should PGs be adjusted?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["pg"])),
         ReactTestCase("rs23", "list all erasure code profiles",
                       ExpectedMode.SIMPLE, "Direct EC profile listing",
                       expected_tools=["ec_profile_ls"],
@@ -1443,7 +1715,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "What EC profiles are configured?",
                           "Show erasure coding profiles.",
                       ],
-                      ambiguous_prompt="Show EC setup."),
+                      ambiguous_prompt="Show EC setup.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["profile"])),
         ReactTestCase("rs24", "list manager modules",
                       ExpectedMode.SIMPLE, "Direct MGR module listing",
                       expected_tools=["mgr_module_ls"],
@@ -1453,7 +1727,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Which MGR modules are enabled?",
                           "Show the manager module status.",
                       ],
-                      ambiguous_prompt="What modules are on?"),
+                      ambiguous_prompt="What modules are on?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["module"])),
         ReactTestCase("rs25", "what is a placement group?",
                       ExpectedMode.SIMPLE, "Documentation lookup",
                       expected_tools=["search_docs"],
@@ -1462,7 +1738,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Explain PGs in Ceph.",
                           "How do placement groups work?",
                       ],
-                      ambiguous_prompt="What are PGs?"),
+                      ambiguous_prompt="What are PGs?",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
         ReactTestCase("rs26", "how do I configure erasure coding?",
                       ExpectedMode.SIMPLE, "Documentation lookup",
                       expected_tools=["search_docs"],
@@ -1471,7 +1748,8 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Explain erasure coding setup.",
                           "What is the process for creating an EC pool?",
                       ],
-                      ambiguous_prompt="How does EC work?"),
+                      ambiguous_prompt="How does EC work?",
+                      goal=GoalCheck(kind=GoalKind.SKIP)),
         ReactTestCase("rs27", "list RBD images in the rbd pool",
                       ExpectedMode.SIMPLE, "Direct RBD listing",
                       expected_tools=["rbd_ls"],
@@ -1481,7 +1759,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "What block images exist?",
                           "Show me the RBD volumes.",
                       ],
-                      ambiguous_prompt="What images are there?"),
+                      ambiguous_prompt="What images are there?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["rbd"])),
 
         # ── Minimum category coverage additions ─────────────────────────
         # Added to ensure ≥ 3 cases per expected-mode direction for
@@ -1497,7 +1777,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "What is the current health status?",
                           "Tell me if the cluster is healthy.",
                       ],
-                      ambiguous_prompt="Is everything OK?"),
+                      ambiguous_prompt="Is everything OK?",
+                      goal=GoalCheck(kind=GoalKind.REGEX,
+                                     pattern=r"HEALTH_(OK|WARN|ERR)")),
         ReactTestCase("rs29", "show me any active health warnings",
                       ExpectedMode.SIMPLE, "Direct health warning query",
                       expected_tools=["cluster_health"],
@@ -1507,7 +1789,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Are there any health checks firing?",
                           "List active ceph warnings.",
                       ],
-                      ambiguous_prompt="Any problems?"),
+                      ambiguous_prompt="Any problems?",
+                      goal=GoalCheck(kind=GoalKind.REGEX,
+                                     pattern=r"HEALTH_(OK|WARN|ERR)")),
 
         # performance_diagnosis / SIMPLE (was 1, need 3)
         ReactTestCase("rs30", "what is the average OSD apply latency?",
@@ -1519,7 +1803,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Show me the mean OSD apply latency.",
                           "What is the average apply latency for OSDs?",
                       ],
-                      ambiguous_prompt="How slow are writes?"),
+                      ambiguous_prompt="How slow are writes?",
+                      goal=GoalCheck(kind=GoalKind.REGEX,
+                                     pattern=r"\d+(\.\d+)?\s*(ms|µs|us|seconds?)")),
         ReactTestCase("rs31", "show me the cluster throughput metrics",
                       ExpectedMode.SIMPLE, "Direct performance stats",
                       expected_tools=["performance_stats"],
@@ -1529,7 +1815,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Display current read and write throughput.",
                           "Show cluster IO throughput statistics.",
                       ],
-                      ambiguous_prompt="How fast is the cluster?"),
+                      ambiguous_prompt="How fast is the cluster?",
+                      goal=GoalCheck(kind=GoalKind.REGEX,
+                                     pattern=r"throughput|iops|ops/s|mb/s")),
 
         # auth_security / SIMPLE (was 1, need 3)
         ReactTestCase("rs32", "show me the auth key for client.admin",
@@ -1541,7 +1829,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "What is client.admin's key?",
                           "Print the auth key for client.admin.",
                       ],
-                      ambiguous_prompt="Show admin credentials."),
+                      ambiguous_prompt="Show admin credentials.",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["client"])),
         ReactTestCase("rs33", "list all Ceph auth entities and their caps",
                       ExpectedMode.SIMPLE, "Direct auth enumeration",
                       expected_tools=["auth_list"],
@@ -1551,7 +1841,9 @@ def get_react_test_cases() -> List[ReactTestCase]:
                           "Show me all authentication entries.",
                           "Dump all auth entities and caps.",
                       ],
-                      ambiguous_prompt="Who can do what?"),
+                      ambiguous_prompt="Who can do what?",
+                      goal=GoalCheck(kind=GoalKind.CONTAINS,
+                                     expected_substrings=["caps"])),
     ]
 
     # Post-process: enrich every ReactTestCase as either a positive
