@@ -483,7 +483,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     # ============ Pool Extended Tools ============
     {
         "name": "pool_get",
-        "description": "Get a specific parameter value from a pool. Use when user wants to check pool settings like size, min_size, pg_num, crush_rule.",
+        "description": "READ pool parameter (size, min_size, pg_num, pgp_num, crush_rule). Use to inspect current pool settings. To CHANGE any of these values, follow up with set_pool_param(pool_name, param, value) — pool_get does NOT modify anything.",
         "parameters": {
             "pool_name": {
                 "type": "string",
@@ -1225,7 +1225,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "set_pool_param",
-        "description": "Set a pool parameter (e.g., size, min_size, pg_num, target_max_bytes). Use for pool tuning.",
+        "description": "WRITE pool parameter — the write counterpart to pool_get. Use whenever the user asks to increase/decrease/change pool size (replication factor), min_size, pg_num, pgp_num, crush_rule, target_max_bytes, or target_max_objects. Example: 'increase replication 2→3' → set_pool_param(pool_name=X, param='size', value='3').",
         "parameters": {
             "pool_name": {
                 "type": "string",

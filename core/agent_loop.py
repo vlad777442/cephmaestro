@@ -13,6 +13,7 @@ from a simple intent-classification wrapper.
 """
 
 import logging
+import re
 import time
 import json
 from typing import Dict, Any, Optional, List, Callable
@@ -32,6 +33,26 @@ MAX_SESSION_TIME = 120
 MAX_STALL_ITERATIONS = 2
 # Scratchpad entries before mid-loop summarization kicks in
 SCRATCHPAD_SUMMARIZE_THRESHOLD = 8
+# Repeated-read threshold — fire the stall nudge when the same tool has
+# been called this many times in one trace.
+REPEAT_READ_NUDGE_THRESHOLD = 2
+# Hard cap on calls to the same tool name (regardless of args) per trace.
+# The (K+1)th call is intercepted and replaced with a block observation.
+# Caps the same-tool-different-args loop pattern (e.g. pg_dump_stuck 4×
+# in rr10) that the soft nudge does not stop.
+MAX_SAME_TOOL_CALLS = 3
+
+# Verbs in the user query that imply the task requires a write action.
+# Used to build the stall nudge — diagnostic queries (show/list/explain)
+# won't match, so the nudge stays silent on read-only intents.
+_WRITE_VERB_PATTERN = re.compile(
+    r'\b(restart|repair|remove|delete|create|set|increase|decrease|'
+    r'mark|reweight|configure|tune|schedule|replace|mount|add|'
+    r'rotate|enable|disable|fix|recover|stop|change|modify|'
+    r'update|apply|adjust|reduce|raise|lower|destroy|purge|'
+    r'rebalance|rebuild|retire|decommission)\b',
+    re.IGNORECASE,
+)
 
 
 class AgentStepType(str, Enum):
@@ -170,7 +191,11 @@ class ReActAgentLoop:
         completed_actions = []  # Track (action_name, action_input) for rollback
         consecutive_no_tool = 0  # Stall detector
         seen_calls: Dict[str, str] = {}  # call_key → prior observation (dedup)
-        
+        tool_name_count: Dict[str, int] = {}  # per-tool call count for stall nudge
+        write_verbs = sorted({
+            m.lower() for m in _WRITE_VERB_PATTERN.findall(query)
+        })
+
         logger.info(f"Starting ReAct loop for: '{query}'")
         
         for iteration in range(self.max_iterations):
@@ -263,23 +288,54 @@ class ReActAgentLoop:
                         trace.success = False
                         break
 
-                # Dedup: skip re-executing identical (tool, args) pairs.
-                # Replays the prior observation so the LLM can move forward.
                 call_key = f"{action}:{json.dumps(action_input, sort_keys=True, default=str)}"
-                if call_key in seen_calls:
-                    dedup_obs = (
-                        f"[Already called] {action} was already executed with "
-                        f"these exact arguments. Prior result: {seen_calls[call_key]}"
+                same_tool_calls_so_far = tool_name_count.get(action, 0)
+
+                if same_tool_calls_so_far >= MAX_SAME_TOOL_CALLS:
+                    # Hard cap: same tool name has hit MAX_SAME_TOOL_CALLS executions.
+                    # Refuse further calls regardless of args — the agent is stuck
+                    # in a same-tool-different-args probe loop (e.g. pg_dump_stuck
+                    # with different state filters). Leaving tool_executed_this_iter
+                    # False lets the stall counter rise and force final synthesis.
+                    block_msg = (
+                        f"[BLOCKED] `{action}` has already been called "
+                        f"{same_tool_calls_so_far} times in this session. "
+                        f"Further calls will not produce new information. "
+                        f"You MUST now do ONE of the following on the next step:\n"
+                        f"  (a) call a DIFFERENT tool that has not been used, OR\n"
+                        f"  (b) emit `Final Answer:` synthesizing what you have already gathered.\n"
+                        f"Repeating `{action}` is not permitted."
                     )
                     trace.steps.append(AgentStep(
                         step_type=AgentStepType.OBSERVATION,
-                        content=dedup_obs,
+                        content=block_msg,
                         tool_name=action,
                         tool_args=action_input,
                     ))
                     scratchpad.append(("Action", f"{action}({json.dumps(action_input)})"))
-                    scratchpad.append(("Observation", dedup_obs))
-                    tool_executed_this_iter = True
+                    scratchpad.append(("Observation", block_msg))
+                    # Intentionally do NOT set tool_executed_this_iter — counts as a stall.
+                elif call_key in seen_calls:
+                    # Identical (tool, args) repeat — block instead of replay.
+                    # The prior observation is already in the scratchpad (or its
+                    # summary), so replaying it produces no new information and
+                    # only burns iterations. Force the agent to pivot or finish.
+                    block_msg = (
+                        f"[BLOCKED] You already called `{action}` with these "
+                        f"exact arguments earlier in this trace and the result "
+                        f"is in your scratchpad. Re-invoking it produces no new "
+                        f"information. Choose a DIFFERENT tool, or emit "
+                        f"`Final Answer:` now."
+                    )
+                    trace.steps.append(AgentStep(
+                        step_type=AgentStepType.OBSERVATION,
+                        content=block_msg,
+                        tool_name=action,
+                        tool_args=action_input,
+                    ))
+                    scratchpad.append(("Action", f"{action}({json.dumps(action_input)})"))
+                    scratchpad.append(("Observation", block_msg))
+                    # Intentionally do NOT set tool_executed_this_iter — counts as a stall.
                 else:
                     # Execute the tool
                     t_act_start = time.time()
@@ -330,8 +386,14 @@ class ReActAgentLoop:
                         trace.tool_results.append(tool_result)
                         completed_actions.append((action, action_input))
 
+                        tool_name_count[action] = tool_name_count.get(action, 0) + 1
+                        nudge = self._repeat_read_nudge(
+                            action, tool_name_count[action],
+                            write_verbs, trace.tools_used,
+                        )
+
                         scratchpad.append(("Action", f"{action}({json.dumps(action_input)})"))
-                        scratchpad.append(("Observation", observation))
+                        scratchpad.append(("Observation", observation + nudge))
                         tool_executed_this_iter = True
 
                     except Exception as e:
@@ -398,6 +460,50 @@ class ReActAgentLoop:
                      f"{len(trace.tools_used)} tools used, {trace.total_time_ms:.0f}ms")
         return trace
 
+    @staticmethod
+    def _repeat_read_nudge(
+        action: str,
+        count: int,
+        write_verbs: List[str],
+        tools_used: List[str],
+    ) -> str:
+        """Return a stall-nudge string to append to the observation, or "".
+
+        Fires when the agent has called the same tool ``REPEAT_READ_NUDGE_THRESHOLD+``
+        times, the user's query contains write-verbs, no write tool has
+        yet been called, and the current tool is itself a read. The nudge
+        is injected via the observation channel (not the system prompt)
+        so it doesn't add to the rule count that overloads 9B-class models.
+        """
+        if count < REPEAT_READ_NUDGE_THRESHOLD:
+            return ""
+        if not write_verbs:
+            return ""
+        # Lazy import to avoid agent_loop ↔ action_engine cycle at module load.
+        from core.action_engine import ActionEngine, ActionRisk
+        risk_map = ActionEngine.ACTION_RISK_MAP
+        # Don't nudge if the agent has already invoked a write tool —
+        # at that point the diagnostic-read repeats may be verification.
+        already_acted = any(
+            risk_map.get(t, ActionRisk.HIGH) != ActionRisk.LOW
+            for t in tools_used
+        )
+        if already_acted:
+            return ""
+        # Don't nudge if the repeating tool itself is a write — the
+        # agent is retrying a mutation, not stalling on a read.
+        if risk_map.get(action, ActionRisk.HIGH) != ActionRisk.LOW:
+            return ""
+        return (
+            f"\n\n[Stall nudge] You have called `{action}` {count} times "
+            f"without performing any write action. The user's request "
+            f"contains action verbs: {', '.join(write_verbs)}. You already "
+            f"have the read data — do not call `{action}` (or another "
+            f"read tool covering the same information) again. The next "
+            f"step is to invoke the WRITE tool that performs the verb, "
+            f"or emit `Final Answer` if the request was purely diagnostic."
+        )
+
     def _think(
         self,
         query: str,
@@ -444,7 +550,10 @@ IMPORTANT RULES:
 2. Use tools to gather information before making conclusions
 3. For cluster management tasks, always check cluster health first
 4. For troubleshooting, gather multiple data points before diagnosing
-5. For destructive operations, explain what you plan to do and why
+5. For destructive operations: briefly state your plan in the Thought, then
+   immediately invoke the appropriate write tool. Do NOT stop at explanation —
+   the user asked you to do the thing, not describe it. Approval is handled
+   by the harness, not by you.
 6. Chain multiple tool calls when needed - don't guess when you can look up
 7. If a tool fails, try an alternative approach
 8. Provide actionable recommendations, not just raw data
@@ -460,6 +569,83 @@ IMPORTANT RULES:
    - For broad investigative prompts ("show me alerts", "is anything wrong",
      "review cluster state"), prefer scan_anomalies over a long chain of
      subsystem-specific reads.
+   - If the user reports a specific symptom (a named PG/OSD/pool is in a
+     bad state, flapping, slow, inconsistent, near-full, degraded), call
+     scan_anomalies once for context before drilling in. The symptom
+     report often omits related issues, and the categorized scan is what
+     gives the anomaly workflow its recall.
+10. Completion check before "Final Answer": did the user's request require
+    an action (set, create, repair, restart, remove, mark out/in, reweight,
+    configure, increase, decrease, enable, disable, mount, replace)? If
+    yes, and you have not yet called the corresponding write tool, the
+    task is incomplete — pick the tool and act. "Final Answer" is only for
+    after the action has succeeded, or when the request was purely
+    diagnostic ("is", "show", "list", "explain", "why", "what").
+11. Compound commands: if the user uses "and" / "then" / "," to connect
+    two verbs ("evaluate utilization AND reweight", "find slow OSDs AND
+    restart"), you must complete BOTH halves. Before emitting "Final
+    Answer", re-read the original query and check for unaddressed verbs.
+12. Pool config changes — the write tool is `set_pool_param`. For
+    `pool size`, `min_size`, `pg_num`, `pgp_num`, `crush_rule`,
+    `nodelete`, `nopgchange`, etc., the pattern is:
+        pool_get → set_pool_param(pool_name=..., param=..., value=...)
+    For pool quota use `pool_set_quota`.
+
+WORKED EXAMPLES (study the pattern, then apply it to the actual query below):
+
+--- Example A: write follows read (pool config change) ---
+User Query: increase replication factor for pool 'mydata' from 2 to 3
+Thought: The user wants pool 'mydata' size changed from 2→3. I'll confirm the current size, then call the WRITE tool. pool_get only reads; I must not stop there.
+Action: pool_get
+Action Input: {{"pool_name": "mydata", "param": "size"}}
+Observation: size: 2
+Thought: Current size confirmed. Now invoke set_pool_param to actually change it.
+Action: set_pool_param
+Action Input: {{"pool_name": "mydata", "param": "size", "value": "3"}}
+Observation: ✅ pool 'mydata' size set to 3
+Thought: Write completed. Task done.
+Final Answer: Increased replication factor on pool 'mydata' from 2 to 3 via set_pool_param.
+
+--- Example B: pure diagnostic, no write needed ---
+User Query: what is the current health status of the cluster?
+Thought: "What is" is a read-only question. cluster_health is enough — no write action is required.
+Action: cluster_health
+Action Input: {{}}
+Observation: HEALTH_OK
+Thought: Cluster is healthy and the user asked for status only. Final Answer is appropriate.
+Final Answer: The cluster is currently HEALTH_OK with no warnings or errors.
+
+--- Example C: anomaly scan then remediation ---
+User Query: osd.5 is flapping, fix it
+Thought: Specific OSD symptom is named — per rule 9 I run scan_anomalies for context, then take the corrective write action requested by "fix it".
+Action: scan_anomalies
+Action Input: {{}}
+Observation: 1 anomaly: osd.5 flapping (severity=HIGH)
+Thought: Anomaly confirmed. The user said "fix it" (write verb). The corrective action for a flapping OSD is to mark it out so data drains away.
+Action: set_osd_out
+Action Input: {{"osd_id": 5}}
+Observation: ✅ osd.5 marked out
+Thought: Remediation complete.
+Final Answer: Confirmed osd.5 flapping via scan_anomalies and marked it out to stabilize the cluster.
+
+--- Example D: compound command, both halves required ---
+User Query: list near-full OSDs and reweight them
+Thought: Two verbs joined by "and": list (read) + reweight (write). Per rule 11 I must complete BOTH before Final Answer.
+Action: osd_status
+Action Input: {{}}
+Observation: osd.2 at 82%, osd.7 at 78%, others <70%
+Thought: osd.2 and osd.7 are near-full. The second half is "reweight them" — pick osd.2 first.
+Action: reweight_osd
+Action Input: {{"osd_id": 2, "weight": 0.9}}
+Observation: ✅ osd.2 reweighted to 0.9
+Thought: One done. I must not Final Answer yet — osd.7 is still pending.
+Action: reweight_osd
+Action Input: {{"osd_id": 7, "weight": 0.9}}
+Observation: ✅ osd.7 reweighted to 0.9
+Thought: Both halves complete.
+Final Answer: Found 2 near-full OSDs (osd.2 at 82%, osd.7 at 78%) and reweighted both to 0.9.
+
+End of examples. Now apply the same pattern to the actual user query.
 
 {context_text}
 
@@ -543,20 +729,28 @@ User Query: {query}
             result["action"] = content.strip().lower()
         elif section == "action_input":
             try:
-                result["action_input"] = json.loads(content)
+                parsed = json.loads(content)
             except json.JSONDecodeError:
                 import re
                 match = re.search(r'\{.*\}', content, re.DOTALL)
                 if match:
                     try:
-                        result["action_input"] = json.loads(match.group())
+                        parsed = json.loads(match.group())
                     except json.JSONDecodeError:
-                        # Malformed JSON — pass empty dict so the tool fails
-                        # with a clear missing-arg error rather than an
-                        # unexpected 'raw_input' kwarg error.
-                        result["action_input"] = {}
+                        parsed = {}
                 else:
-                    result["action_input"] = {}
+                    parsed = {}
+            # Normalize to a dict — some LLMs emit `[{"k": "v"}]` instead
+            # of `{"k": "v"}`, which crashes the downstream `tool(**args)`
+            # unpack with "argument after ** must be a mapping, not list".
+            if isinstance(parsed, list):
+                if len(parsed) == 1 and isinstance(parsed[0], dict):
+                    parsed = parsed[0]
+                else:
+                    parsed = {}
+            if not isinstance(parsed, dict):
+                parsed = {}
+            result["action_input"] = parsed
         elif section == "final_answer":
             result["final_answer"] = content
 
