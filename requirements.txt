@@ -32,8 +32,13 @@ chardet>=5.1.0
 
 # LLM Integration
 ollama>=0.1.0  # Ollama Python client
-openai>=1.0.0  # OpenAI API (optional)
+openai>=1.0.0  # OpenAI API client (also used to talk to SGLang's /v1 endpoint)
 httpx>=0.24.0  # HTTP client for API calls
+# SGLang server is heavy (CUDA, flashinfer) and best installed in its own
+# environment. The agent only needs the openai client above to talk to it.
+# Install separately on the inference host:
+#   pip install "sglang[all]>=0.4.0"
+# Then start with: scripts/launch_sglang.sh <alias>
 
 # Utilities
 python-dateutil>=2.8.0

@@ -29,14 +29,26 @@ vectordb:
 llm:
   # Agent configuration
   agent_enabled: true  # Enable natural language agent
-  provider: ollama  # Options: ollama, openai
+  provider: ollama  # Options: ollama, openai, sglang
   model: qwen3.5:9b
   temperature: 0.1  # Lower = more focused, higher = more creative
   max_tokens: 2000
-  
+
   # Ollama configuration
   ollama_host: http://localhost:11434
-  
+
+  # SGLang configuration (when provider: sglang)
+  # The server is launched separately via scripts/launch_sglang.sh <alias>.
+  # Set `model` above to the HuggingFace ID (or whatever was passed to
+  # `--served-model-name`) and start the server before running the agent.
+  # Example values for A100 40GB:
+  #   model: openai/gpt-oss-20b
+  #   model: Qwen/Qwen3-32B-AWQ
+  #   model: meta-llama/Llama-3.1-8B-Instruct
+  #   model: google/gemma-3-27b-it
+  sglang_base_url: http://localhost:30000/v1
+  # served_model_name: <override if --served-model-name differs from model>
+
   # OpenAI configuration (when provider: openai)
   # openai_api_key: ${OPENAI_API_KEY}
   

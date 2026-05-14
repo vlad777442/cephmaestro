@@ -409,6 +409,157 @@ class OpenAIProvider(BaseLLMProvider):
             raise
 
 
+class SGLangProvider(BaseLLMProvider):
+    """
+    SGLang provider for local LLM inference via SGLang's OpenAI-compatible server.
+
+    Talks to a sglang.launch_server instance (default http://localhost:30000/v1).
+    Uses JSON-schema constrained output for function calling, which leverages
+    SGLang's grammar-constrained decoding for reliable structured responses
+    across open-weight models (Qwen, Llama, Gemma, gpt-oss, etc.).
+
+    Start the server with `scripts/launch_sglang.sh <model-alias>` before use.
+    """
+
+    def __init__(
+        self,
+        model: str,
+        base_url: str = "http://localhost:30000/v1",
+        api_key: str = "EMPTY",
+        served_model_name: Optional[str] = None,
+        **kwargs,
+    ):
+        super().__init__(model, **kwargs)
+        self.base_url = base_url
+        # SGLang serves under `--served-model-name`; default to the HF id if unset.
+        self.served_model_name = served_model_name or model
+
+        try:
+            import openai
+            self.client = openai.OpenAI(base_url=base_url, api_key=api_key)
+        except ImportError:
+            logger.error("openai package not installed. Run: pip install openai")
+            raise
+
+        # Probe the server so we fail fast with a helpful error.
+        try:
+            models = self.client.models.list()
+            available = [m.id for m in models.data]
+            if self.served_model_name not in available:
+                logger.warning(
+                    "Model %s not advertised by SGLang server at %s. Available: %s",
+                    self.served_model_name, base_url, available,
+                )
+            else:
+                logger.info("SGLang model %s verified at %s", self.served_model_name, base_url)
+        except Exception as e:
+            logger.error("Failed to reach SGLang server at %s: %s", base_url, e)
+            logger.info("Start it with: scripts/launch_sglang.sh <model-alias>")
+            raise
+
+    def complete(self, prompt: str, system: Optional[str] = None) -> str:
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+
+        response = self.client.chat.completions.create(
+            model=self.served_model_name,
+            messages=messages,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+        )
+        return response.choices[0].message.content
+
+    def chat(self, messages: List[Dict[str, str]]) -> str:
+        response = self.client.chat.completions.create(
+            model=self.served_model_name,
+            messages=messages,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+        )
+        return response.choices[0].message.content
+
+    def function_call(self, prompt: str, tools: List[Dict], system: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Function calling via JSON-mode constrained decoding.
+
+        Uses the same prompt structure as OllamaProvider so behavior is
+        directly comparable across providers in the eval suite.
+        """
+        _FC_MAX_RETRIES = 2
+
+        tools_description = OllamaProvider._format_tools(self, tools)
+
+        function_prompt = f"""You are a function calling assistant. Based on the user's request, determine which function to call and extract the parameters.
+
+Available functions:
+{tools_description}
+
+User request: {prompt}
+
+Respond ONLY with a JSON object in this exact format:
+{{
+    "function": "function_name",
+    "parameters": {{"param1": "value1"}},
+    "reasoning": "brief explanation"
+}}"""
+
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": function_prompt})
+
+        last_error = None
+        for attempt in range(_FC_MAX_RETRIES + 1):
+            try:
+                response = self.client.chat.completions.create(
+                    model=self.served_model_name,
+                    messages=messages,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                    response_format={"type": "json_object"},
+                )
+
+                content = response.choices[0].message.content
+                result = OllamaProvider._extract_json(content)
+                if result is not None:
+                    if "function" not in result:
+                        result["function"] = "unknown"
+                    return result
+
+                last_error = ValueError("Invalid JSON response from SGLang")
+                logger.warning(
+                    "function_call JSON parse failed (attempt %d/%d): %s",
+                    attempt + 1, _FC_MAX_RETRIES + 1,
+                    content[:200] if content else "<empty>",
+                )
+                # Slim retry prompt — same strategy as OllamaProvider.
+                messages = []
+                if system:
+                    messages.append({"role": "system", "content": system})
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        "Determine the best function to call for this Ceph "
+                        "cluster management request.\n"
+                        f"Request: {prompt}\n\n"
+                        "Respond ONLY with a JSON object:\n"
+                        '{"function": "function_name", "parameters": {}, '
+                        '"reasoning": "brief explanation"}'
+                    ),
+                })
+
+            except Exception as exc:
+                last_error = exc
+                logger.warning("SGLang function_call error (attempt %d/%d): %s",
+                               attempt + 1, _FC_MAX_RETRIES + 1, exc)
+
+        logger.error("SGLang function call failed after %d attempts: %s",
+                     _FC_MAX_RETRIES + 1, last_error)
+        raise ValueError("Invalid JSON response from SGLang")
+
+
 def create_llm_provider(config: Dict[str, Any]) -> BaseLLMProvider:
     """
     Factory function to create LLM provider from config.
@@ -441,6 +592,19 @@ def create_llm_provider(config: Dict[str, Any]) -> BaseLLMProvider:
             temperature=temperature,
             max_tokens=max_tokens
         )
-    
+
+    elif provider_type == 'sglang':
+        base_url = config.get('sglang_base_url', 'http://localhost:30000/v1')
+        served_model_name = config.get('served_model_name')
+        api_key = config.get('api_key', 'EMPTY')
+        return SGLangProvider(
+            model=model,
+            base_url=base_url,
+            api_key=api_key,
+            served_model_name=served_model_name,
+            temperature=temperature,
+            max_tokens=max_tokens
+        )
+
     else:
         raise ValueError(f"Unknown LLM provider: {provider_type}")
