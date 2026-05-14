@@ -68,11 +68,13 @@ class ReportGenerator:
         output_dir: str = "./evaluation_results/hotstorage",
         timestamp: Optional[str] = None,
         model_name: str = "?",
+        provider: str = "?",
     ):
         self.out = Path(output_dir)
         self.out.mkdir(parents=True, exist_ok=True)
         self.ts = timestamp or datetime.now().strftime("%Y%m%d_%H%M%S")
         self.model_name = model_name
+        self.provider = provider
         _apply_style()
 
     # ── public entry point ───────────────────────────────────────────
@@ -685,6 +687,7 @@ Unnecessary Gate Rate (\%)    & {rpt.unnecessary_gate_rate:.1f} \\
             "CEPH-SRE  —  HOTSTORAGE 2026 EVALUATION SUMMARY",
             "=" * 70,
             f"Generated: {self.ts}",
+            f"Provider:  {self.provider}",
             f"Model:     {self.model_name}",
             "",
         ]

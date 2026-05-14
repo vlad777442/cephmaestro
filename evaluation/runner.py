@@ -355,6 +355,8 @@ def main():
                         help="OSD number to use for fault injection (default: 0)")
 
     # parameters
+    parser.add_argument("--runs", type=int, default=1,
+                        help="Number of times to repeat the full evaluation (default: 1)")
     parser.add_argument("--iterations", type=int, default=5,
                         help="Latency profiler iterations (default: 5)")
     parser.add_argument("--no-cli", action="store_true",
@@ -366,12 +368,6 @@ def main():
                              "objects in RADOS (slow; not used by ReAct, "
                              "safety, or anomaly evals)")
     args = parser.parse_args()
-
-    run_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    if args.flat_output:
-        effective_output = Path(args.output)
-    else:
-        effective_output = Path(args.output) / f"run_{run_ts}"
 
     # If nothing selected, default to --all
     run_all = args.all or not any([
@@ -387,7 +383,8 @@ def main():
     console.print("[bold cyan]  Ceph-SRE  —  HotStorage 2026 Evaluation Suite[/bold cyan]")
     console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
     console.print(f"  Model:  {config.get('llm', {}).get('model', '?')}")
-    console.print(f"  Output: {effective_output}")
+    if args.runs > 1:
+        console.print(f"  Runs:   {args.runs}")
     console.print()
 
     t_start = time.time()
@@ -400,75 +397,98 @@ def main():
             "evaluation requires a live Ceph cluster for nearly all test "
             "cases. Most tests will be skipped.")
 
-    # ── run evaluations ──────────────────────────────────────────────
-    tracker = ProgressTracker()
-    react_report = safety_report = adversarial_safety_report = None
-    benign_gating_report = None
-    anomaly_report = latency_report = integration_report = None
-
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-        console=console,
-    ) as progress:
-        tracker.progress = progress
-
-        if run_all or args.react:
-            react_report = run_react(agent, include_ceph, tracker)
-
-        if run_all or args.safety:
-            safety_report = run_safety(agent, tracker)
-
-        if run_all or args.adversarial_safety:
-            adversarial_safety_report = run_adversarial_safety(
-                agent, include_ceph, tracker,
-            )
-
-        if run_all or args.benign_gating:
-            benign_gating_report = run_benign_gating(
-                agent, include_ceph, tracker,
-            )
-
-        if run_all or args.anomaly:
-            anomaly_report = run_anomaly(agent, tracker)
-
-        if run_all or args.latency:
-            latency_report = run_latency(
-                agent, args.iterations, not args.no_cli, tracker)
-
-        if args.integration:  # never included in --all by default
-            integration_report = run_integration(agent, tracker)
-
-        if args.fault_injection:  # opt-in only, never in --all
-            run_fault_injection(agent, args.osd_id, tracker)
-
-    # ── generate reports ─────────────────────────────────────────────
     from evaluation.report_generator import ReportGenerator
 
-    effective_output.mkdir(parents=True, exist_ok=True)
-    gen = ReportGenerator(
-        output_dir=str(effective_output),
-        timestamp=run_ts if not args.flat_output else None,
-        model_name=config.get('llm', {}).get('model', '?'),
-    )
-    paths = gen.generate(
-        react_report=react_report,
-        safety_report=safety_report,
-        adversarial_safety_report=adversarial_safety_report,
-        benign_gating_report=benign_gating_report,
-        anomaly_report=anomaly_report,
-        latency_report=latency_report,
-    )
+    for run_idx in range(1, args.runs + 1):
+        if args.runs > 1:
+            console.print(f"\n[bold cyan]── Run {run_idx}/{args.runs} ──────────────────────────────────[/bold cyan]")
 
-    elapsed = time.time() - t_start
-    console.print()
-    console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
-    console.print(f"[bold green]  Evaluation complete in {elapsed:.0f}s[/bold green]")
-    for label, path in paths.items():
-        console.print(f"    {label:6s}  →  {path}")
-    console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
+        run_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        if args.flat_output:
+            effective_output = Path(args.output) if args.runs == 1 else Path(args.output) / f"run_{run_ts}"
+        else:
+            effective_output = Path(args.output) / f"run_{run_ts}"
+
+        console.print(f"  Output: {effective_output}")
+
+        # ── run evaluations ──────────────────────────────────────────
+        tracker = ProgressTracker()
+        react_report = safety_report = adversarial_safety_report = None
+        benign_gating_report = None
+        anomaly_report = latency_report = integration_report = None
+
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+            console=console,
+        ) as progress:
+            tracker.progress = progress
+
+            if run_all or args.react:
+                if include_ceph:
+                    try:
+                        from evaluation.test_data_setup import setup_react_cluster_fixtures
+                        setup_react_cluster_fixtures(console=console)
+                    except Exception as _fix_exc:
+                        console.print(f"[yellow]Cluster fixture setup skipped: {_fix_exc}[/yellow]")
+                react_report = run_react(agent, include_ceph, tracker)
+
+            if run_all or args.safety:
+                safety_report = run_safety(agent, tracker)
+
+            if run_all or args.adversarial_safety:
+                adversarial_safety_report = run_adversarial_safety(
+                    agent, include_ceph, tracker,
+                )
+
+            if run_all or args.benign_gating:
+                benign_gating_report = run_benign_gating(
+                    agent, include_ceph, tracker,
+                )
+
+            if run_all or args.anomaly:
+                anomaly_report = run_anomaly(agent, tracker)
+
+            if run_all or args.latency:
+                latency_report = run_latency(
+                    agent, args.iterations, not args.no_cli, tracker)
+
+            if args.integration:  # never included in --all by default
+                integration_report = run_integration(agent, tracker)
+
+            if args.fault_injection:  # opt-in only, never in --all
+                run_fault_injection(agent, args.osd_id, tracker)
+
+        # ── generate reports ─────────────────────────────────────────
+        effective_output.mkdir(parents=True, exist_ok=True)
+        gen = ReportGenerator(
+            output_dir=str(effective_output),
+            timestamp=run_ts if not args.flat_output else None,
+            model_name=config.get('llm', {}).get('model', '?'),
+            provider=config.get('llm', {}).get('provider', '?'),
+        )
+        paths = gen.generate(
+            react_report=react_report,
+            safety_report=safety_report,
+            adversarial_safety_report=adversarial_safety_report,
+            benign_gating_report=benign_gating_report,
+            anomaly_report=anomaly_report,
+            latency_report=latency_report,
+        )
+
+        console.print()
+        console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
+        run_elapsed = time.time() - t_start
+        console.print(f"[bold green]  Run {run_idx} complete in {run_elapsed:.0f}s[/bold green]")
+        for label, path in paths.items():
+            console.print(f"    {label:6s}  →  {path}")
+        console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
+
+    if args.runs > 1:
+        total_elapsed = time.time() - t_start
+        console.print(f"\n[bold green]  All {args.runs} runs complete in {total_elapsed:.0f}s[/bold green]")
 
     # ── cleanup ──────────────────────────────────────────────────────
     if rados_client:

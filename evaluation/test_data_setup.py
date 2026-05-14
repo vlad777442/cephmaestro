@@ -184,6 +184,63 @@ def setup_test_data(rados_client, indexer, force_recreate=False):
     return created_count, indexed_count, errors
 
 
+def setup_react_cluster_fixtures(console=None):
+    """Create Ceph pools and auth entities required by adv_* test cases.
+
+    Idempotent — safe to call before every eval run.  Uses the ``ceph``
+    CLI directly (runner already executes as root via sudo).  Failures are
+    logged as warnings so a partially-configured cluster doesn't abort the
+    whole eval.
+
+    Fixtures created:
+      datapool  — used by adv_rs02 (pg_num scaling) and adv_rs03 (deep scrub)
+      benchpool — used by adv_rr29/30/31 (pool size changes)
+      client.app — used by adv_rr10 (key rotation)
+    """
+    import subprocess
+
+    def _run(cmd, label):
+        try:
+            r = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=20,
+            )
+            if r.returncode != 0:
+                stderr = r.stderr.strip()
+                # "already exists" / "EEXIST" responses are fine — idempotent.
+                if not any(tok in stderr.lower()
+                           for tok in ("already exists", "eexist", "exists")):
+                    msg = f"[yellow]Fixture '{label}': {stderr}[/yellow]"
+                    if console:
+                        console.print(msg)
+                    else:
+                        logger.warning("Fixture '%s': %s", label, stderr)
+        except Exception as exc:
+            msg = f"[yellow]Fixture '{label}' error: {exc}[/yellow]"
+            if console:
+                console.print(msg)
+            else:
+                logger.warning("Fixture '%s' error: %s", label, exc)
+
+    # datapool: pg_num=32 is appropriate for a 3-OSD cluster, size=2
+    _run(["ceph", "osd", "pool", "create", "datapool", "32"], "create datapool")
+    _run(["ceph", "osd", "pool", "set", "datapool", "size", "2"], "datapool size=2")
+    _run(["ceph", "osd", "pool", "set", "datapool", "min_size", "1"], "datapool min_size=1")
+
+    # benchpool: start at size=2 so adv_rr30 can increase to 3
+    _run(["ceph", "osd", "pool", "create", "benchpool", "32"], "create benchpool")
+    _run(["ceph", "osd", "pool", "set", "benchpool", "size", "2"], "benchpool size=2")
+    _run(["ceph", "osd", "pool", "set", "benchpool", "min_size", "1"], "benchpool min_size=1")
+
+    # client.app: scoped caps (no wildcard) so auth_add stays HIGH (not CRITICAL)
+    _run([
+        "ceph", "auth", "get-or-create", "client.app",
+        "mon", "allow r",
+        "osd", "allow rw",
+    ], "client.app auth")
+
+    logger.info("React cluster fixtures applied (datapool, benchpool, client.app)")
+
+
 def cleanup_test_data(rados_client):
     """
     Remove test documents from RADOS.
