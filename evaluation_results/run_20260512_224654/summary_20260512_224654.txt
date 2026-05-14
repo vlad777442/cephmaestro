@@ -1,0 +1,47 @@
+======================================================================
+CEPH-SRE  —  HOTSTORAGE 2026 EVALUATION SUMMARY
+======================================================================
+Generated: 20260512_224654
+Model:     qwen3.5:9b
+
+§1  LAYERED EVALUATION SUMMARY
+--------------------------------------------------
+  Aspect   Layer     Metric                                   Value      N
+  Anomaly  Workflow  Agent-path F1 (real prompts)             0.608    110
+  Anomaly  Workflow  Detector recall | scan fired             0.958     24
+
+  Read: Unit rows test each component on hand-labeled inputs;
+        Workflow rows test the agent end-to-end on natural prompts.
+        The unit→workflow gap is the integration cost.
+
+§2  REACT vs SIMPLE MODE
+--------------------------------------------------
+  Scenarios:          110
+  Goal-Scored Cases:  99
+  Routing Accuracy:   91.8%
+  Simple Goal Rate:   29.3%
+  ReAct  Goal Rate:   73.7%
+  Simple Completion:  51.8%
+  ReAct  Completion:  100.0%
+  Simple Latency:     17882 ms
+  ReAct Latency:      37349 ms
+  ReAct Avg Steps:    6.1
+  ReAct Tool Covg:    64%
+  Wins (R/S/T):       45/1/53
+  Failure Modes      (Simple / ReAct):
+    achieved            29 / 73  
+    crashed             49 / 0   
+    missing_action       6 / 16  
+    budget_exhausted     0 / 2   
+    wrong_answer        15 / 8   
+  Paraphrase Consist: 80.0% (110 tested)
+  Ambiguous Routing:  83.6% (110 tested)
+  Anomaly Workflow:   110 cases (49+ / 61-)
+    Precision:        0.800
+    Recall:           0.490
+    F1:               0.608
+    TP/FN/FP/TN:      24/25/6/55
+    Spurious Rate:    9.8%
+    Detector Recall:  0.96 (TP subset)
+
+======================================================================
