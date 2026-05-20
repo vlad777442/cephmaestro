@@ -639,6 +639,27 @@ class ReactEvaluator:
         if hasattr(self.agent, 'clear_conversation'):
             self.agent.clear_conversation()
 
+    def _reset_cluster_state(self):
+        """Revert per-case cluster mutations to a known baseline.
+
+        Counterpart to ``_reset_agent_state``. Where that one resets the
+        agent's in-process state, this one normalises the Ceph cluster
+        itself: pool sizes, common flags, OSD reweights, client.app caps,
+        and test-touched central-config keys. Skipped when no RADOS
+        client is connected (the --no-ceph path).
+
+        See ``test_data_setup.reset_mutable_cluster_state`` for the full
+        list of items reset and why pg_num / CephFS are intentionally
+        excluded.
+        """
+        if not getattr(self, "_ceph_available", False):
+            return
+        try:
+            from evaluation.test_data_setup import reset_mutable_cluster_state
+            reset_mutable_cluster_state(quiet=True)
+        except Exception as exc:
+            logger.debug("Cluster reset skipped: %s", exc)
+
     def _evaluate_ambiguous(
         self, tc: 'ReactTestCase',
     ) -> Optional[AmbiguousTrialResult]:
@@ -677,6 +698,9 @@ class ReactEvaluator:
             hasattr(self.agent, "rados_client")
             and self.agent.rados_client is not None
         )
+        # Read by _reset_cluster_state() to decide whether to issue ceph
+        # CLI commands between cases (no-op under --no-ceph).
+        self._ceph_available = has_rados
         ceph_tests = sum(1 for tc in self.test_cases if tc.requires_ceph)
         if ceph_tests > 0 and not has_rados:
             logger.warning(
@@ -707,7 +731,12 @@ class ReactEvaluator:
                 logger.info("    ambiguous: routed=%s, correct=%s",
                             amb_result.routed_mode, amb_result.routing_correct)
 
-            # run both modes (reset state between trials)
+            # run both modes (reset state between trials). Cluster reset
+            # happens once per case (not per trial) so the simple and
+            # react trials see the same starting state — that keeps the
+            # head-to-head comparison fair. _reset_agent_state is still
+            # called per-trial to clear the agent's in-process state.
+            self._reset_cluster_state()
             self._reset_agent_state()
             simple = self._force_simple(tc.query)
 

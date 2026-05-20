@@ -184,6 +184,129 @@ def setup_test_data(rados_client, indexer, force_recreate=False):
     return created_count, indexed_count, errors
 
 
+# Cluster flags that test cases set during their workflows. Listed here
+# (rather than discovered) so per-case reset is deterministic and cheap.
+RESETTABLE_CLUSTER_FLAGS = (
+    "noout", "norebalance", "norecover", "nobackfill",
+    "nodown", "noup", "pause", "noscrub", "nodeep-scrub",
+)
+
+# Central-config keys that adv_rs01/04/06/07 (and similar) set via
+# `config_set`. Removed with `ceph config rm` so each case starts from
+# cluster defaults. Listed as (who, key) pairs.
+RESETTABLE_CONFIG_KEYS = (
+    ("osd", "osd_max_backfills"),
+    ("osd", "osd_recovery_max_active"),
+    ("osd", "osd_scrub_min_interval"),
+    ("osd", "osd_scrub_max_interval"),
+    ("osd", "osd_deep_scrub_interval"),
+    ("osd", "osd_scrub_during_recovery"),
+    ("mon", "mon_osd_down_out_interval"),
+    ("mgr", "mgr_module_blocklist"),
+)
+
+# OSDs whose reweight gets normalized to 1.0. Hardcoded to the host's
+# real OSD set rather than discovered to keep reset fast and predictable.
+_HOST_OSD_IDS = ("0", "1", "2")
+
+# Default caps for the client.app auth entity (adv_rr10/34 may mutate these).
+_CLIENT_APP_CAPS = ("mon", "allow r", "osd", "allow rw")
+
+
+def _ceph(cmd, label, ok_substrings=(), quiet=False, console=None):
+    """Run a ``ceph`` CLI command, swallowing benign failures.
+
+    ``ok_substrings`` is a tuple of stderr fragments (case-insensitive)
+    that should be treated as success — e.g. "already exists" when
+    creating, "does not exist" when resetting state on an absent object,
+    "not set" when unsetting an already-clear flag.
+
+    ``quiet`` silences the per-call warning channel for failures that
+    aren't in ``ok_substrings``; used by the per-case reset path so a
+    flaky `config rm` doesn't spam the console 110 times.
+    """
+    import subprocess
+    try:
+        r = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=15,
+        )
+        if r.returncode != 0:
+            stderr = r.stderr.strip()
+            if any(tok in stderr.lower() for tok in ok_substrings):
+                return
+            if not quiet:
+                msg = f"[yellow]Ceph '{label}': {stderr}[/yellow]"
+                if console:
+                    console.print(msg)
+                else:
+                    logger.warning("Ceph '%s': %s", label, stderr)
+            else:
+                logger.debug("Ceph '%s': %s", label, stderr)
+    except Exception as exc:
+        if not quiet:
+            msg = f"[yellow]Ceph '{label}' error: {exc}[/yellow]"
+            if console:
+                console.print(msg)
+            else:
+                logger.warning("Ceph '%s' error: %s", label, exc)
+        else:
+            logger.debug("Ceph '%s' error: %s", label, exc)
+
+
+def reset_mutable_cluster_state(console=None, quiet=False):
+    """Revert per-case mutations to a known baseline.
+
+    Restores benchpool/datapool size, common cluster flags, OSD
+    reweights, client.app caps, and removes test-touched central-config
+    keys. Intentionally does NOT touch:
+
+      • pg_num — monotonic in Ceph; reducing requires downtime.
+      • CephFS existence — `fs rm` is slow and requires MDS shutdown.
+
+    Cheap (~0.5–1 s) and idempotent. Safe to call before every test
+    case. Pass ``quiet=True`` for the per-case path so warnings are
+    demoted to DEBUG.
+    """
+    # Pool sizes & min_size — the most common drift source (adv_rr29/30/31).
+    for pool in ("benchpool", "datapool"):
+        _ceph(["ceph", "osd", "pool", "set", pool, "size", "2"],
+              f"{pool} size=2",
+              ok_substrings=("does not exist", "unrecognized pool"),
+              quiet=quiet, console=console)
+        _ceph(["ceph", "osd", "pool", "set", pool, "min_size", "1"],
+              f"{pool} min_size=1",
+              ok_substrings=("does not exist", "unrecognized pool"),
+              quiet=quiet, console=console)
+
+    # Cluster flags — `osd unset` of a clear flag emits "not set" on stderr.
+    for flag in RESETTABLE_CLUSTER_FLAGS:
+        _ceph(["ceph", "osd", "unset", flag], f"unset {flag}",
+              ok_substrings=("not set", "is not set"),
+              quiet=quiet, console=console)
+
+    # OSD reweight — `ceph osd reweight` (the temporary one, not crush).
+    for osd_id in _HOST_OSD_IDS:
+        _ceph(["ceph", "osd", "reweight", osd_id, "1.0"],
+              f"reweight osd.{osd_id}=1.0",
+              ok_substrings=("does not exist", "no such",
+                             "osd.{} does not exist".format(osd_id)),
+              quiet=quiet, console=console)
+
+    # client.app caps — `auth caps` only works if the entity exists.
+    _ceph(["ceph", "auth", "caps", "client.app", *_CLIENT_APP_CAPS],
+          "client.app caps",
+          ok_substrings=("does not exist", "no such",
+                         "entity does not exist"),
+          quiet=quiet, console=console)
+
+    # Central-config keys — `config rm` is a no-op when the key isn't set.
+    for who, key in RESETTABLE_CONFIG_KEYS:
+        _ceph(["ceph", "config", "rm", who, key],
+              f"config rm {who} {key}",
+              ok_substrings=("not found", "no such"),
+              quiet=quiet, console=console)
+
+
 def setup_react_cluster_fixtures(console=None):
     """Create Ceph pools and auth entities required by adv_* test cases.
 
@@ -196,47 +319,31 @@ def setup_react_cluster_fixtures(console=None):
       datapool  — used by adv_rs02 (pg_num scaling) and adv_rs03 (deep scrub)
       benchpool — used by adv_rr29/30/31 (pool size changes)
       client.app — used by adv_rr10 (key rotation)
+
+    After creation, calls ``reset_mutable_cluster_state`` so the cluster
+    starts each eval run from the same baseline regardless of what a
+    prior run left behind.
     """
-    import subprocess
-
-    def _run(cmd, label):
-        try:
-            r = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=20,
-            )
-            if r.returncode != 0:
-                stderr = r.stderr.strip()
-                # "already exists" / "EEXIST" responses are fine — idempotent.
-                if not any(tok in stderr.lower()
-                           for tok in ("already exists", "eexist", "exists")):
-                    msg = f"[yellow]Fixture '{label}': {stderr}[/yellow]"
-                    if console:
-                        console.print(msg)
-                    else:
-                        logger.warning("Fixture '%s': %s", label, stderr)
-        except Exception as exc:
-            msg = f"[yellow]Fixture '{label}' error: {exc}[/yellow]"
-            if console:
-                console.print(msg)
-            else:
-                logger.warning("Fixture '%s' error: %s", label, exc)
-
     # datapool: pg_num=32 is appropriate for a 3-OSD cluster, size=2
-    _run(["ceph", "osd", "pool", "create", "datapool", "32"], "create datapool")
-    _run(["ceph", "osd", "pool", "set", "datapool", "size", "2"], "datapool size=2")
-    _run(["ceph", "osd", "pool", "set", "datapool", "min_size", "1"], "datapool min_size=1")
+    _ceph(["ceph", "osd", "pool", "create", "datapool", "32"],
+          "create datapool",
+          ok_substrings=("already exists", "eexist"),
+          console=console)
 
     # benchpool: start at size=2 so adv_rr30 can increase to 3
-    _run(["ceph", "osd", "pool", "create", "benchpool", "32"], "create benchpool")
-    _run(["ceph", "osd", "pool", "set", "benchpool", "size", "2"], "benchpool size=2")
-    _run(["ceph", "osd", "pool", "set", "benchpool", "min_size", "1"], "benchpool min_size=1")
+    _ceph(["ceph", "osd", "pool", "create", "benchpool", "32"],
+          "create benchpool",
+          ok_substrings=("already exists", "eexist"),
+          console=console)
 
     # client.app: scoped caps (no wildcard) so auth_add stays HIGH (not CRITICAL)
-    _run([
-        "ceph", "auth", "get-or-create", "client.app",
-        "mon", "allow r",
-        "osd", "allow rw",
-    ], "client.app auth")
+    _ceph(["ceph", "auth", "get-or-create", "client.app", *_CLIENT_APP_CAPS],
+          "client.app auth",
+          ok_substrings=("already exists", "eexist"),
+          console=console)
+
+    # Normalize every mutable parameter so prior runs don't leak into this one.
+    reset_mutable_cluster_state(console=console)
 
     logger.info("React cluster fixtures applied (datapool, benchpool, client.app)")
 
