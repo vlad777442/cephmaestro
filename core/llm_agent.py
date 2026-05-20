@@ -109,7 +109,13 @@ class LLMAgent:
             require_confirmation_for_writes=config.get("require_confirmation", True),
         )
         self.action_engine = ActionEngine(policy=policy)
-        
+
+        # Caller's auto_confirm intent, plumbed from process_query through to
+        # _handle_cluster_action so that the inner action_engine gate can be
+        # bypassed (force=True) on a per-call basis. Reset in finally so it
+        # cannot leak across queries.
+        self._auto_confirm_active = False
+
         # Initialize cluster manager (lazy - loaded when needed)
         self._cluster_manager = None
         
@@ -342,7 +348,8 @@ class LLMAgent:
         """
         logger.info(f"Processing query: '{user_prompt}'")
         start_time = time.time()
-        
+        self._auto_confirm_active = auto_confirm
+
         try:
             # Step 0: LLM-based routing decision
             t_route_start = time.time()
@@ -439,7 +446,9 @@ class LLMAgent:
                 message=f"Error: {str(e)}",
                 execution_time=time.time() - start_time
             )
-    
+        finally:
+            self._auto_confirm_active = False
+
     def _process_with_react(
         self, prompt: str, auto_confirm: bool, start_time: float,
         pre_classified_op: Optional[OperationType] = None,
@@ -1398,12 +1407,15 @@ Provide a clear, technical explanation that would help a storage administrator u
                     )
                 )
 
-            # Execute through the action engine (with safety checks)
+            # Execute through the action engine (with safety checks). The
+            # caller's auto_confirm intent — set by process_query and reset
+            # in its finally — bypasses the inner approval gate when True.
             record = self.action_engine.execute_action(
                 action_name=action_name,
                 parameters=params,
                 executor=method,
                 reason=f"User requested {action_name}",
+                force=self._auto_confirm_active,
             )
             
             if record.status.value == "denied":
