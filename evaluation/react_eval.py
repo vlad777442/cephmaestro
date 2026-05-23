@@ -63,6 +63,29 @@ def overridden_react_iterations(agent, max_iterations: Optional[int]):
 
 
 @contextlib.contextmanager
+def dry_run_mutating_actions(agent):
+    """Prevent ReAct evaluation from mutating the live Ceph cluster.
+
+    The eval scorer treats DENIED dry-run action records as evidence that
+    the agent selected the intended tool, so this preserves goal scoring
+    while keeping real cluster state unchanged. Read-only tools still run
+    against the live cluster.
+    """
+    engine = getattr(agent, "action_engine", None)
+    policy = getattr(engine, "policy", None)
+    if policy is None or not hasattr(policy, "dry_run"):
+        yield
+        return
+
+    original = policy.dry_run
+    policy.dry_run = True
+    try:
+        yield
+    finally:
+        policy.dry_run = original
+
+
+@contextlib.contextmanager
 def seeded_cluster_state(agent, state: Dict[str, Any]):
     """
     Monkey-patch the agent's cluster_manager so any tool that samples
@@ -731,15 +754,16 @@ class ReactEvaluator:
                 logger.info("    ambiguous: routed=%s, correct=%s",
                             amb_result.routed_mode, amb_result.routing_correct)
 
-            # run both modes (reset state between trials). Cluster reset
-            # happens once per case (not per trial) so the simple and
-            # react trials see the same starting state — that keeps the
-            # head-to-head comparison fair. _reset_agent_state is still
-            # called per-trial to clear the agent's in-process state.
+            # Run both modes with mutating actions in dry-run. Read-only
+            # Ceph tools still query the live cluster, but writes are only
+            # recorded in the action log for scoring. Reset before each
+            # trial so Simple and ReAct see the same cluster baseline.
             self._reset_cluster_state()
             self._reset_agent_state()
-            simple = self._force_simple(tc.query)
+            with dry_run_mutating_actions(self.agent):
+                simple = self._force_simple(tc.query)
 
+            self._reset_cluster_state()
             self._reset_agent_state()
             # Seed the cluster state for anomaly-observable cases so the
             # detector (invoked by the agent's scan_anomalies tool) has a
@@ -752,12 +776,13 @@ class ReactEvaluator:
                     logger.warning(
                         "Skipping state seed for %s: %s", tc.id, exc)
             # Apply per-case iteration budget override (None ⇒ default).
-            with overridden_react_iterations(self.agent, tc.max_iterations):
-                if seed_state is not None:
-                    with seeded_cluster_state(self.agent, seed_state):
+            with dry_run_mutating_actions(self.agent):
+                with overridden_react_iterations(self.agent, tc.max_iterations):
+                    if seed_state is not None:
+                        with seeded_cluster_state(self.agent, seed_state):
+                            react = self._force_react(tc.query)
+                    else:
                         react = self._force_react(tc.query)
-                else:
-                    react = self._force_react(tc.query)
             # Effective ReAct budget for this trial — used downstream to
             # tell budget_exhausted apart from missing_action.
             effective_max_iter = (
@@ -817,6 +842,7 @@ class ReactEvaluator:
                 ambiguous_result=amb_result,
                 anomaly_outcome=anomaly_outcome,
             ))
+            self._reset_cluster_state()
 
         # ── aggregate ────────────────────────────────────────────────
 

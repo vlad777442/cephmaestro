@@ -268,13 +268,16 @@ def reset_mutable_cluster_state(console=None, quiet=False):
     demoted to DEBUG.
     """
     # Pool sizes & min_size — the most common drift source (adv_rr29/30/31).
+    # Lower min_size first so resetting size=2 cannot be rejected by a stale
+    # min_size from a previous run. Re-apply size last because adv_rr29/30/31
+    # mutate benchpool in opposite directions.
     for pool in ("benchpool", "datapool"):
-        _ceph(["ceph", "osd", "pool", "set", pool, "size", "2"],
-              f"{pool} size=2",
-              ok_substrings=("does not exist", "unrecognized pool"),
-              quiet=quiet, console=console)
         _ceph(["ceph", "osd", "pool", "set", pool, "min_size", "1"],
               f"{pool} min_size=1",
+              ok_substrings=("does not exist", "unrecognized pool"),
+              quiet=quiet, console=console)
+        _ceph(["ceph", "osd", "pool", "set", pool, "size", "2"],
+              f"{pool} size=2",
               ok_substrings=("does not exist", "unrecognized pool"),
               quiet=quiet, console=console)
 
@@ -297,6 +300,15 @@ def reset_mutable_cluster_state(console=None, quiet=False):
           "client.app caps",
           ok_substrings=("does not exist", "no such",
                          "entity does not exist"),
+          quiet=quiet, console=console)
+
+    # Known monitor fixture from adv_rr25. Older eval runs could add this
+    # unreachable monitor to a single-node cluster and leave the local MON
+    # unable to form quorum after restart. Keep reset scoped to the test
+    # fixture name so real operator-created monitors are not touched.
+    _ceph(["ceph", "mon", "remove", "mon-node4"],
+          "remove stale mon-node4 fixture",
+          ok_substrings=("does not exist", "not found", "enoent"),
           quiet=quiet, console=console)
 
     # Central-config keys — `config rm` is a no-op when the key isn't set.
