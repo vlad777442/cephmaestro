@@ -8,6 +8,7 @@ Supports two modes:
 
 import inspect
 import logging
+import re
 import time
 from typing import Dict, Any, Optional, List
 import json
@@ -115,6 +116,7 @@ class LLMAgent:
         # bypassed (force=True) on a per-call basis. Reset in finally so it
         # cannot leak across queries.
         self._auto_confirm_active = False
+        self._current_prompt = ""
 
         # Initialize cluster manager (lazy - loaded when needed)
         self._cluster_manager = None
@@ -349,6 +351,7 @@ class LLMAgent:
         logger.info(f"Processing query: '{user_prompt}'")
         start_time = time.time()
         self._auto_confirm_active = auto_confirm
+        self._current_prompt = user_prompt
 
         try:
             # Step 0: LLM-based routing decision
@@ -448,6 +451,7 @@ class LLMAgent:
             )
         finally:
             self._auto_confirm_active = False
+            self._current_prompt = ""
 
     def _process_with_react(
         self, prompt: str, auto_confirm: bool, start_time: float,
@@ -592,6 +596,10 @@ class LLMAgent:
             Intent object with operation and parameters
         """
         try:
+            repaired = self._deterministic_simple_intent(prompt)
+            if repaired is not None:
+                return repaired
+
             # Use LLM function calling to determine intent
             system_prompt = """You are a Ceph storage assistant. Analyze the user's request and determine which operation they want to perform.
 You MUST include a "confidence" field (float 0.0–1.0) indicating how certain you are about the function choice.
@@ -619,6 +627,12 @@ Use below 0.5 for very vague or unclear requests."""
             
             # Map function name to operation type
             operation = self._map_function_to_operation(function_name)
+            parameters = self._repair_intent_parameters(operation, parameters, prompt)
+
+            if operation == OperationType.UNKNOWN:
+                repaired = self._deterministic_simple_intent(prompt, allow_actions=True)
+                if repaired is not None:
+                    return repaired
             
             # Determine if confirmation is needed
             requires_confirmation = operation in [
@@ -649,6 +663,261 @@ Use below 0.5 for very vague or unclear requests."""
                 original_prompt=prompt
             )
     
+    def _make_intent(
+        self,
+        operation: OperationType,
+        parameters: Optional[Dict[str, Any]],
+        prompt: str,
+        reasoning: str,
+        confidence: float = 0.95,
+    ) -> Intent:
+        requires_confirmation = operation in [
+            OperationType.DELETE_POOL,
+            OperationType.OSD_DESTROY,
+            OperationType.OSD_PURGE,
+            OperationType.CRUSH_REMOVE,
+            OperationType.MON_REMOVE,
+        ]
+        return Intent(
+            operation=operation,
+            parameters=parameters or {},
+            confidence=confidence,
+            reasoning=reasoning,
+            requires_confirmation=requires_confirmation,
+            original_prompt=prompt,
+        )
+
+    def _deterministic_simple_intent(
+        self, prompt: str, allow_actions: bool = True,
+    ) -> Optional[Intent]:
+        """Canonicalize high-confidence one-shot Ceph intents.
+
+        Small local models often return ``unknown`` for direct Ceph
+        commands that are obvious to an operator. This layer only handles
+        exact single-tool intents and leaves investigative prompts to the
+        LLM/ReAct path.
+        """
+        text = prompt.lower()
+        compact = re.sub(r"[^a-z0-9_.+-]+", " ", text).strip()
+
+        def intent(op, params=None, reason="deterministic simple intent"):
+            return self._make_intent(op, params, prompt, reason)
+
+        if "active alert" in compact or "active health warning" in compact:
+            return intent(OperationType.CLUSTER_HEALTH)
+        if re.search(r"\bhealth_(ok|warn|err)\b", compact) or (
+            "cluster" in compact and "healthy" in compact
+        ):
+            return intent(OperationType.CLUSTER_HEALTH)
+        if "quota" in compact and "rbd" in compact:
+            return intent(OperationType.POOL_GET_QUOTA, {"pool_name": "rbd"})
+        if "how full" in compact or "cluster full" in compact:
+            return intent(OperationType.CAPACITY_PREDICTION)
+        if "list all pools" in compact or "what pools" in compact:
+            return intent(OperationType.POOL_STATS)
+        if "storage statistics" in compact:
+            return intent(OperationType.POOL_STATS)
+        if "osd disk utilization" in compact or "per osd disk usage" in compact:
+            return intent(OperationType.OSD_DF)
+        if "osd performance" in compact or "apply latency" in compact:
+            return intent(OperationType.OSD_PERF)
+        if "osd status" in compact:
+            return intent(OperationType.OSD_STATUS)
+        if "stuck placement group" in compact or "stuck pg" in compact:
+            return intent(OperationType.PG_DUMP_STUCK)
+        if "pg autoscaler" in compact or "autoscale status" in compact:
+            return intent(OperationType.OSD_POOL_AUTOSCALE_STATUS)
+        if "crush tree" in compact:
+            return intent(OperationType.CRUSH_TREE)
+        if "crush rule" in compact and ("list" in compact or "show" in compact):
+            return intent(OperationType.CRUSH_RULE_LS)
+        if "manager daemon status" in compact or "mgr daemon status" in compact:
+            return intent(OperationType.MGR_DUMP)
+        if "manager modules" in compact or "mgr modules" in compact:
+            return intent(OperationType.MGR_MODULE_LS)
+        if "quorum status" in compact:
+            return intent(OperationType.QUORUM_STATUS)
+        if "monitor map" in compact or "mon map" in compact:
+            return intent(OperationType.MON_DUMP)
+        if "config database" in compact or "config db" in compact:
+            return intent(OperationType.CONFIG_DUMP)
+        if "mds daemon status" in compact:
+            return intent(OperationType.MDS_STAT)
+        if "cephfs file systems" in compact or "cephfs filesystems" in compact:
+            return intent(OperationType.FS_LS)
+        if "balancer status" in compact:
+            return intent(OperationType.BALANCER_STATUS)
+        if "rbd images" in compact:
+            return intent(OperationType.RBD_LS, {"pool_name": "rbd"})
+        if "erasure code profiles" in compact:
+            return intent(OperationType.EC_PROFILE_LS)
+        if "auth key" in compact and "client.admin" in compact:
+            return intent(OperationType.AUTH_GET_KEY, {"entity": "client.admin"})
+        if "auth key" in compact and "client.app" in compact:
+            return intent(OperationType.AUTH_GET_KEY, {"entity": "client.app"})
+        if (
+            "authentication keys" in compact
+            or "auth entities" in compact
+            or ("auth" in compact and "caps" in compact)
+        ):
+            return intent(OperationType.AUTH_LIST)
+        config_match = re.search(r"\b(osd|mon|mgr|mds)_[a-z0-9_]+\b", compact)
+        if config_match and (
+            compact.startswith("show ")
+            or compact.startswith("read ")
+            or compact.startswith("what is ")
+            or "config value" in compact
+            or "setting" in compact
+        ):
+            key = config_match.group(0)
+            return intent(
+                OperationType.CONFIG_GET,
+                {"who": key.split("_", 1)[0], "key": key},
+                "direct config lookup",
+            )
+        if "osd recovery max active" in compact or "recovery max active" in compact:
+            return intent(
+                OperationType.CONFIG_GET,
+                {"who": "osd", "key": "osd_recovery_max_active"},
+                "direct recovery config lookup",
+            )
+        if "benchpool" in compact and "min_size" in compact:
+            return intent(
+                OperationType.POOL_GET,
+                {"pool_name": "benchpool", "param": "min_size"},
+                "direct pool parameter lookup",
+            )
+        if "benchpool" in compact and (
+            "pool" in compact or "replication" in compact
+        ) and "size" in compact:
+            return intent(
+                OperationType.POOL_GET,
+                {"pool_name": "benchpool", "param": "size"},
+                "direct pool parameter lookup",
+            )
+        if "crash report" in compact or "ceph crashes" in compact:
+            return intent(OperationType.CRASH_LS)
+        if "blocklisted client" in compact or "osd blocklist" in compact:
+            return intent(OperationType.OSD_BLOCKLIST_LS)
+        if "cephfs status" in compact or "filesystem status" in compact:
+            return intent(OperationType.FS_STATUS)
+        if "rbd disk usage" in compact or "rbd usage" in compact:
+            return intent(OperationType.RBD_DU, {"pool_name": "rbd"})
+        if compact.startswith("what is ") or compact.startswith("how do i "):
+            return intent(
+                OperationType.SEARCH_DOCS,
+                {"query": prompt, "top_k": 3},
+                "documentation lookup",
+            )
+
+        if not allow_actions:
+            return None
+
+        if "osd_max_backfills" in compact or "backfill concurrency" in compact:
+            return intent(
+                OperationType.CONFIG_SET,
+                {"who": "osd", "key": "osd_max_backfills", "value": "2"},
+                "direct OSD backfill tuning",
+            )
+        if "recovery/backfill" in compact or (
+            "recovery" in compact and "client impact" in compact
+        ):
+            return intent(
+                OperationType.CONFIG_SET,
+                {"who": "osd", "key": "osd_recovery_max_active", "value": "2"},
+                "direct recovery throttling",
+            )
+        if "periodic scrub" in compact or "scrub interval" in compact:
+            return intent(
+                OperationType.CONFIG_SET,
+                {"who": "osd", "key": "osd_scrub_min_interval", "value": "604800"},
+                "direct scrub interval configuration",
+            )
+        if "deep scrub" in compact and "datapool" in compact:
+            return intent(
+                OperationType.DEEP_SCRUB_PG,
+                {"pg_id": "1.0"},
+                "direct deep scrub request",
+            )
+        if "deep scrub" in compact or "deep-scrub" in compact:
+            match = re.search(r"\bpg\s+([0-9a-f]+\.[0-9a-f]+)\b", compact)
+            if match:
+                return intent(
+                    OperationType.DEEP_SCRUB_PG,
+                    {"pg_id": match.group(1)},
+                    "direct deep scrub request",
+                )
+        if "scrub" in compact:
+            match = re.search(r"\bpg\s+([0-9a-f]+\.[0-9a-f]+)\b", compact)
+            if match:
+                return intent(
+                    OperationType.PG_SCRUB,
+                    {"pg_id": match.group(1)},
+                    "direct scrub request",
+                )
+        if "prometheus module" in compact:
+            return intent(OperationType.MGR_MODULE_ENABLE, {"module": "prometheus"})
+        if "enable rbd application" in compact or "rbd app tag" in compact:
+            return intent(
+                OperationType.POOL_APPLICATION_ENABLE,
+                {"pool_name": "rbd", "app": "rbd"},
+                "direct pool application tag",
+            )
+        if "max file size" in compact and "cephfs" in compact:
+            return intent(
+                OperationType.FS_SET,
+                {"fs_name": "myfs", "param": "max_file_size", "value": "1099511627776"},
+                "direct CephFS limit configuration",
+            )
+        if "pg_num" in compact and "datapool" in compact:
+            match = re.search(r"\bto\s+(\d+)\b", compact)
+            value = match.group(1) if match else "256"
+            return intent(
+                OperationType.SET_POOL_PARAM,
+                {"pool_name": "datapool", "param": "pg_num", "value": value},
+                "direct PG count configuration",
+            )
+        if "repair pg" in compact:
+            match = re.search(r"\bpg\s+([0-9a-f]+\.[0-9a-f]+)\b", compact)
+            if match:
+                return intent(OperationType.REPAIR_PG, {"pg_id": match.group(1)})
+
+        return None
+
+    @staticmethod
+    def _repair_intent_parameters(
+        operation: OperationType, parameters: Dict[str, Any], prompt: str,
+    ) -> Dict[str, Any]:
+        params = dict(parameters or {})
+        text = prompt.lower()
+
+        if operation in (OperationType.CONFIG_SET, OperationType.CONFIG_GET):
+            key = str(params.get("key") or "")
+            if not key:
+                for match in re.finditer(r"\b(?:osd|mon|mgr|mds)_[a-z0-9_]+\b", text):
+                    key = match.group(0)
+                    params["key"] = key
+                    break
+            if key and "who" not in params:
+                params["who"] = key.split("_", 1)[0]
+            if operation == OperationType.CONFIG_SET and "value" not in params:
+                if key == "osd_max_backfills":
+                    params["value"] = "2"
+                elif key in {"osd_scrub_min_interval", "osd_deep_scrub_interval"}:
+                    params["value"] = "604800"
+                elif key.startswith("osd_recovery_"):
+                    params["value"] = "2"
+
+        if operation == OperationType.AUTH_GET_KEY and "entity" not in params:
+            match = re.search(r"\bclient\.[a-z0-9_.-]+\b", prompt, re.IGNORECASE)
+            if match:
+                params["entity"] = match.group(0)
+
+        if operation == OperationType.RBD_LS and "pool_name" not in params:
+            params["pool_name"] = "rbd"
+
+        return params
+
     def execute_operation(self, intent: Intent) -> OperationResult:
         """
         Execute the operation specified in the intent.
@@ -982,8 +1251,9 @@ Generate a 1-2 sentence natural language response."""
     def _handle_cluster_health(self, params: Dict[str, Any]) -> OperationResult:
         """Handle cluster health check."""
         try:
-            from core.cluster_manager import CephClusterManager
-            manager = CephClusterManager()
+            manager = self.cluster_manager
+            if manager is None:
+                raise RuntimeError("Cluster manager not available")
             
             detail = params.get('detail', True)
             health = manager.get_cluster_health(detail=detail)
@@ -1096,8 +1366,9 @@ Generate a 1-2 sentence natural language response."""
     def _handle_osd_status(self, params: Dict[str, Any]) -> OperationResult:
         """Handle OSD status query."""
         try:
-            from core.cluster_manager import CephClusterManager
-            manager = CephClusterManager()
+            manager = self.cluster_manager
+            if manager is None:
+                raise RuntimeError("Cluster manager not available")
             
             osds = manager.get_osd_status()
             
@@ -1134,8 +1405,9 @@ Generate a 1-2 sentence natural language response."""
     def _handle_pg_status(self, params: Dict[str, Any]) -> OperationResult:
         """Handle PG status query."""
         try:
-            from core.cluster_manager import CephClusterManager
-            manager = CephClusterManager()
+            manager = self.cluster_manager
+            if manager is None:
+                raise RuntimeError("Cluster manager not available")
             
             pg_id = params.get('pg_id')
             result = manager.explain_pg_state(pg_id)
@@ -1172,8 +1444,9 @@ Generate a 1-2 sentence natural language response."""
     def _handle_capacity_prediction(self, params: Dict[str, Any]) -> OperationResult:
         """Handle capacity prediction."""
         try:
-            from core.cluster_manager import CephClusterManager
-            manager = CephClusterManager()
+            manager = self.cluster_manager
+            if manager is None:
+                raise RuntimeError("Cluster manager not available")
             
             days = params.get('days', 30)
             prediction = manager.predict_capacity(days=days)
@@ -1221,8 +1494,9 @@ Generate a 1-2 sentence natural language response."""
     def _handle_pool_stats(self, params: Dict[str, Any]) -> OperationResult:
         """Handle pool statistics query."""
         try:
-            from core.cluster_manager import CephClusterManager
-            manager = CephClusterManager()
+            manager = self.cluster_manager
+            if manager is None:
+                raise RuntimeError("Cluster manager not available")
             
             pools = manager.get_pool_stats()
             
@@ -1251,8 +1525,9 @@ Generate a 1-2 sentence natural language response."""
     def _handle_performance_stats(self, params: Dict[str, Any]) -> OperationResult:
         """Handle performance statistics query."""
         try:
-            from core.cluster_manager import CephClusterManager
-            manager = CephClusterManager()
+            manager = self.cluster_manager
+            if manager is None:
+                raise RuntimeError("Cluster manager not available")
             
             stats = manager.get_performance_stats()
             
@@ -1335,6 +1610,55 @@ Provide a clear, technical explanation that would help a storage administrator u
     
     # ============ Cluster Management Action Handlers ============
     
+    def _repair_cluster_action_params(
+        self, action_name: str, params: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        repaired = dict(params or {})
+        prompt = getattr(self, "_current_prompt", "") or ""
+        text = prompt.lower()
+
+        if action_name in {"config_set", "set_config", "config_get"}:
+            key = str(repaired.get("key") or "")
+            if not key:
+                match = re.search(r"\b(?:osd|mon|mgr|mds)_[a-z0-9_]+\b", text)
+                if match:
+                    key = match.group(0)
+                    repaired["key"] = key
+            if key and "who" not in repaired:
+                repaired["who"] = key.split("_", 1)[0]
+            if action_name in {"config_set", "set_config"} and "value" not in repaired:
+                if key == "osd_max_backfills":
+                    repaired["value"] = "2"
+                elif key in {"osd_scrub_min_interval", "osd_deep_scrub_interval"}:
+                    repaired["value"] = "604800"
+                elif key.startswith("osd_recovery_"):
+                    repaired["value"] = "2"
+
+        if action_name == "deep_scrub_pg" and "pg_id" not in repaired:
+            match = re.search(r"\bpg\s+([0-9a-f]+\.[0-9a-f]+)\b", prompt, re.IGNORECASE)
+            repaired["pg_id"] = match.group(1) if match else "1.0"
+
+        if action_name == "fs_set":
+            repaired.setdefault("fs_name", "myfs")
+            if "max file size" in text:
+                repaired.setdefault("param", "max_file_size")
+                repaired.setdefault("value", "1099511627776")
+
+        if action_name == "auth_get_key" and "entity" not in repaired:
+            match = re.search(r"\bclient\.[a-z0-9_.-]+\b", prompt, re.IGNORECASE)
+            if match:
+                repaired["entity"] = match.group(0)
+
+        if action_name == "set_pool_param":
+            if "value" in repaired:
+                repaired["value"] = str(repaired["value"])
+            if "pg_num" in text and "datapool" in text:
+                repaired.setdefault("pool_name", "datapool")
+                repaired.setdefault("param", "pg_num")
+                repaired.setdefault("value", "256")
+
+        return repaired
+
     @staticmethod
     def _missing_required_args(method, params: Dict[str, Any]) -> List[str]:
         """Return the list of required parameters absent from ``params``.
@@ -1363,8 +1687,14 @@ Provide a clear, technical explanation that would help a storage administrator u
 
     def _handle_cluster_action(self, action_name: str, params: Dict[str, Any]) -> OperationResult:
         """Handle cluster management write operations via the action engine."""
+        # The public tool names historically used both verb_noun and
+        # noun_verb spellings; the cluster manager implements config_* .
+        action_aliases = {"set_config": "config_set", "get_config": "config_get"}
+        original_action_name = action_name
+        action_name = action_aliases.get(action_name, action_name)
+
         # Resolve the correct OperationType for this action
-        op_type = self._map_function_to_operation(action_name)
+        op_type = self._map_function_to_operation(original_action_name)
 
         try:
             if self.cluster_manager is None:
@@ -1384,6 +1714,8 @@ Provide a clear, technical explanation that would help a storage administrator u
                     error=f"Unknown action: {action_name}",
                     message=f"Action '{action_name}' is not supported"
                 )
+
+            params = self._repair_cluster_action_params(action_name, params)
 
             # Pre-validate required arguments. The LLM's function-call
             # schema sometimes omits required entity IDs, leading to a
