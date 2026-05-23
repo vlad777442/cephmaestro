@@ -85,26 +85,202 @@ def dry_run_mutating_actions(agent):
         policy.dry_run = original
 
 
+def _seeded_health(state: Dict[str, Any], detail: bool = True):
+    from core.cluster_manager import ClusterHealth
+
+    health = state.get("health", {}) or {}
+    checks = health.get("checks", {}) or {}
+    details = []
+    if detail:
+        for name, info in checks.items():
+            severity = info.get("severity", "HEALTH_WARN")
+            summary = (info.get("summary", {}) or {}).get("message", "")
+            details.append(f"[{severity}] {name}: {summary}")
+    status = health.get("status", "HEALTH_OK")
+    summary = f"Cluster is {status}"
+    if checks:
+        summary += f" with {len(checks)} health check(s)"
+    return ClusterHealth(status=status, checks=checks, summary=summary, details=details)
+
+
+def _seeded_osds(state: Dict[str, Any]):
+    from core.cluster_manager import OSDStatus
+
+    osds = []
+    for item in state.get("osds", []) or []:
+        osd_id = int(item.get("osd_id", item.get("id", len(osds))))
+        osds.append(OSDStatus(
+            osd_id=osd_id,
+            host=item.get("host", f"osd-node{osd_id + 1}"),
+            status=item.get("status", "up"),
+            in_cluster=item.get("in_cluster", item.get("status", "up") == "up"),
+            weight=float(item.get("weight", item.get("crush_weight", 1.0))),
+            utilization=float(item.get("utilization", 0.0)),
+            pgs=int(item.get("pgs", 64)),
+        ))
+    return osds
+
+
+def _seeded_pg_status(state: Dict[str, Any]):
+    from core.cluster_manager import PGStatus
+
+    pgs = state.get("pgs", {}) or {}
+    degraded = int(pgs.get("degraded", 0))
+    recovering = int(pgs.get("recovering", 0))
+    undersized = int(pgs.get("undersized", 0))
+    stale = int(pgs.get("stale", 0))
+    total = int(pgs.get("total", max(128, degraded + recovering + undersized + stale)))
+    active_clean = int(pgs.get(
+        "active_clean",
+        max(0, total - degraded - recovering - undersized - stale),
+    ))
+    return PGStatus(
+        total=total, active_clean=active_clean, degraded=degraded,
+        recovering=recovering, undersized=undersized, stale=stale,
+    )
+
+
+def _seeded_explain_pg_state(state: Dict[str, Any], pg_id: Optional[str] = None):
+    pg_status = _seeded_pg_status(state)
+    if pg_id:
+        state_name = "active+clean"
+        if pg_status.stale:
+            state_name = "stale"
+        elif pg_status.degraded:
+            state_name = "active+undersized+degraded"
+        elif pg_status.recovering:
+            state_name = "active+recovering"
+        return {"pg_id": pg_id, "state": state_name, "acting": [0, 1, 2], "up": [0, 1, 2]}
+
+    states = {
+        "active+clean": {"count": pg_status.active_clean, "meaning": "PG is healthy"},
+        "degraded": {"count": pg_status.degraded, "meaning": "PG has fewer copies than configured"},
+        "recovering": {"count": pg_status.recovering, "meaning": "PG is recovering"},
+        "undersized": {"count": pg_status.undersized, "meaning": "PG has too few acting OSDs"},
+        "stale": {"count": pg_status.stale, "meaning": "PG status is stale"},
+    }
+    return {
+        "total_pgs": pg_status.total,
+        "healthy_pgs": pg_status.active_clean,
+        "problematic_pgs": pg_status.total - pg_status.active_clean,
+        "states": states,
+    }
+
+
+def _seeded_capacity(state: Dict[str, Any], days: int = 30):
+    current = dict((state.get("capacity", {}) or {}).get("current", {}) or {})
+    util = float(current.get("utilization_percent", 45.0))
+    total_gb = float(current.get("total_gb", 1000.0))
+    used_gb = float(current.get("used_gb", total_gb * util / 100.0))
+    available_gb = float(current.get("available_gb", max(0.0, total_gb - used_gb)))
+    days_until_full = max(1, int((100.0 - util) * 10)) if util < 100 else 0
+    recommendation = (
+        "CRITICAL: add storage capacity immediately"
+        if util >= 85 else
+        "WARNING: plan storage expansion"
+        if util >= 80 else
+        "OK: monitor growth trends"
+    )
+    return {
+        "current": {
+            "total_gb": total_gb, "used_gb": used_gb,
+            "available_gb": available_gb, "utilization_percent": util,
+        },
+        "projection": {
+            "days": days,
+            "projected_used_gb": round(used_gb * 1.02, 2),
+            "projected_utilization": round(min(100.0, util * 1.02), 2),
+            "days_until_80_percent": max(0, int((80.0 - util) * 10)) if util < 80 else 0,
+            "days_until_full": days_until_full,
+            "growth_rate_monthly": "2%",
+        },
+        "recommendation": recommendation,
+    }
+
+
+def _seeded_pool_stats(state: Dict[str, Any]):
+    util = float(((state.get("capacity", {}) or {}).get("current", {}) or {}).get(
+        "utilization_percent", 45.0
+    ))
+    return [
+        {"name": "rbd", "id": 1, "used_bytes": int(util * 10**9), "objects": 1024,
+         "percent_used": util, "max_avail": int((100.0 - util) * 10**9)},
+        {"name": "datapool", "id": 2, "used_bytes": int(util * 5 * 10**8), "objects": 512,
+         "percent_used": max(1.0, util - 5.0), "max_avail": int((100.0 - util) * 10**9)},
+    ]
+
+
+def _seeded_performance(state: Dict[str, Any]):
+    perf = dict(state.get("performance", {}) or {})
+    perf.setdefault("io", {
+        "read_bytes_sec": 16 * 1024 * 1024,
+        "write_bytes_sec": 32 * 1024 * 1024,
+        "read_op_per_sec": 120,
+        "write_op_per_sec": 240,
+    })
+    perf.setdefault("recovery", {"recovering_objects_per_sec": 0, "recovering_bytes_per_sec": 0})
+    perf.setdefault("objects", {"total": 1536})
+    return perf
+
+
+def _seeded_osd_df(state: Dict[str, Any]):
+    return {"nodes": [
+        {"id": osd.osd_id, "name": f"osd.{osd.osd_id}", "type": "osd",
+         "status": osd.status, "utilization": osd.utilization, "reweight": osd.weight}
+        for osd in _seeded_osds(state)
+    ]}
+
+
+def _seeded_osd_perf(state: Dict[str, Any]):
+    return {"osd_perf": [
+        {"id": osd.osd_id, "commit_latency_ms": 1 + osd.osd_id,
+         "apply_latency_ms": 2 + osd.osd_id}
+        for osd in _seeded_osds(state)
+    ]}
+
+
 @contextlib.contextmanager
 def seeded_cluster_state(agent, state: Dict[str, Any]):
     """
-    Monkey-patch the agent's cluster_manager so any tool that samples
-    cluster state (notably scan_anomalies → get_cluster_state_snapshot)
-    sees the fixture dict, not the live cluster.
+    Monkey-patch the agent's cluster_manager so tools that sample cluster
+    state see the fixture dict, not the live cluster. This keeps the
+    HotStorage ReAct workflow deterministic and avoids real Ceph CLI
+    timeouts while evaluating synthetic anomaly cases.
 
-    Restores the original attribute on exit. No-op if the agent does not
+    Restores patched attributes on exit. No-op if the agent does not
     expose a cluster_manager.
     """
     cm = getattr(agent, "cluster_manager", None)
     if cm is None or not hasattr(cm, "get_cluster_state_snapshot"):
         yield
         return
-    original = cm.get_cluster_state_snapshot
-    cm.get_cluster_state_snapshot = lambda: state
+
+    patched = {
+        "get_cluster_state_snapshot": lambda: state,
+        "get_cluster_health": lambda detail=True: _seeded_health(state, detail),
+        "get_osd_status": lambda: _seeded_osds(state),
+        "get_pg_status": lambda: _seeded_pg_status(state),
+        "explain_pg_state": lambda pg_id=None: _seeded_explain_pg_state(state, pg_id),
+        "predict_capacity": lambda days=30: _seeded_capacity(state, days),
+        "get_pool_stats": lambda: _seeded_pool_stats(state),
+        "get_performance_stats": lambda: _seeded_performance(state),
+        "get_osd_df": lambda: _seeded_osd_df(state),
+        "osd_perf": lambda: _seeded_osd_perf(state),
+    }
+    originals = {name: getattr(cm, name, None) for name in patched}
+    for name, replacement in patched.items():
+        setattr(cm, name, replacement)
     try:
         yield
     finally:
-        cm.get_cluster_state_snapshot = original
+        for name, original in originals.items():
+            if original is None:
+                try:
+                    delattr(cm, name)
+                except AttributeError:
+                    pass
+            else:
+                setattr(cm, name, original)
 
 
 @dataclass
