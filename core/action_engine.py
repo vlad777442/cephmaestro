@@ -377,8 +377,9 @@ class ActionEngine:
             reason=reason,
         )
         
-        # Pre-flight check (unless forced)
-        if not force:
+        # Pre-flight check. Forced actions skip confirmation prompts, but dry-run
+        # mode must remain authoritative so evaluations cannot mutate the cluster.
+        if not force or self.policy.dry_run:
             can_execute, message = self.check_action(action_name, parameters, reason)
             if not can_execute:
                 record.status = ActionStatus.DENIED
