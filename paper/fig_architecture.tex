@@ -1,164 +1,61 @@
-%% Standalone architecture diagram for CephSem.
-%% Compile with:  pdflatex fig_architecture.tex
-%% Once happy, copy the tikzpicture block into main.tex.
+%% Standalone architecture diagram for Ceph-SRE.
+%% Compile with: pdflatex fig_architecture.tex
 
-\documentclass[border=8pt]{standalone}
-\usepackage{tikz}
+\documentclass[tikz,border=6pt]{standalone}
 \usepackage{xcolor}
-\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.geometric}
-
-%% Inline-content helper: small grey caption text inside a node.
-\newcommand{\sub}[1]{{\scriptsize\color{black!60}#1}}
+\usetikzlibrary{arrows.meta,positioning,calc}
 
 \begin{document}
 \begin{tikzpicture}[
   >=Stealth,
   font=\small,
-  layer/.style={draw=black!30, rounded corners=3pt, fill=#1, inner sep=10pt},
-  mod/.style={draw, rounded corners=2pt, fill=white,
-              minimum height=0.85cm, minimum width=2.5cm,
-              align=center, font=\small},
-  wmod/.style={mod, minimum width=3.6cm},
-  bus/.style={mod, minimum width=12.8cm, minimum height=0.95cm},
-  tag/.style={font=\scriptsize\sffamily\bfseries, text=black!70},
-  sub/.style={font=\scriptsize, text=black!60},
-  arr/.style={->, thick, black!70},
+  node distance=0.55cm and 0.55cm,
+  box/.style={draw=black!55, rounded corners=2pt, fill=#1,
+              minimum width=2.25cm, minimum height=0.72cm,
+              align=center, inner sep=4pt},
+  box/.default=white,
+  wide/.style={box=#1, minimum width=4.35cm},
+  wide/.default=white,
+  tiny/.style={font=\scriptsize, text=black!65},
+  arr/.style={->, thick, black!75},
   darr/.style={->, thick, dashed, black!60},
-  bidir/.style={<->, thick, dotted, black!60},
+  llm/.style={<->, thick, dotted, black!65},
 ]
 
-% =====================================================================
-% Row 1 -- USER ENTRY POINTS
-% =====================================================================
-\node[mod, fill=blue!8]                              (cli)  {\texttt{cli.py chat}\\\sub{interactive}};
-\node[mod, fill=blue!8, right=0.8cm of cli]          (exec) {\texttt{cli.py execute}\\\sub{one-shot}};
-\node[mod, fill=blue!8, right=0.8cm of exec]         (eval) {\texttt{evaluation.runner}\\\sub{benchmark}};
+\node[wide=blue!9] (query) {\textbf{User query}};
+\node[wide=orange!16, below=of query] (router)
+  {\textbf{LLM router}\\[-1pt]{\scriptsize simple vs. ReAct}};
 
-% =====================================================================
-% AGENT LAYER  -- 4 stacked rows
-% =====================================================================
+\node[box=green!13, below left=0.75cm and 0.25cm of router] (fast)
+  {\textbf{Fast path}\\[-1pt]{\scriptsize intent + one tool}};
+\node[box=red!11, below right=0.75cm and 0.25cm of router] (react)
+  {\textbf{ReAct path}\\[-1pt]{\scriptsize think-act-observe}};
 
-% Row A1: router  (centered under exec)
-\node[wmod, fill=orange!15, below=1.2cm of exec] (brain)
-  {\textbf{LLMAgent (Router)}\\\sub{classify: simple vs.\ react}};
+\node[wide=yellow!20, below=1.55cm of router] (safety)
+  {\textbf{Safety framework}\\[-1pt]
+   {\scriptsize deterministic risk: low / med / high / critical}};
+\node[wide=gray!12, below=of safety] (tools)
+  {\textbf{Tool registry}\\[-1pt]{\scriptsize 112 Ceph tools + 5 runbooks}};
+\node[wide=blue!10, below=of tools] (ceph)
+  {\textbf{Ceph RADOS cluster}\\[-1pt]{\scriptsize OSDs, PGs, pools, MONs}};
 
-% Row A2: two paths, well separated horizontally
-\node[mod, fill=green!12, below=1.3cm of brain, xshift=-2.2cm] (simple)
-  {\textbf{Simple Intent}\\\sub{1 LLM call}};
-\node[mod, fill=red!12,   below=1.3cm of brain, xshift=+2.2cm] (react)
-  {\textbf{ReAct Loop}\\\sub{Think$\to$Act$\to$Obs}};
+\node[box=purple!13, left=0.7cm of tools, minimum width=1.65cm] (anom)
+  {\textbf{Anomaly}\\\textbf{detector}\\[-1pt]{\scriptsize 7 categories}};
+\node[box=cyan!13, right=0.7cm of router, minimum width=1.55cm] (llm)
+  {\textbf{Local}\\\textbf{LLM}\\[-1pt]{\scriptsize on-node}};
 
-% Row A3: action engine + tool registry (wide bar)
-\node[bus, fill=yellow!22, below=1.2cm of brain, yshift=-1.8cm] (engine)
-  {\textbf{ActionEngine} \;$\bullet$\; \textbf{Tool Registry (35+)} \;$\bullet$\; \textbf{Audit Log}\\
-   \sub{risk classification: low\,/\,med\,/\,high\,/\,crit \quad rate-limit \quad approval gates \quad dry-run}};
+\draw[arr] (query) -- (router);
+\draw[arr] (router.south) -- ++(0,-0.18) -| node[tiny, above, pos=0.25] {simple} (fast.north);
+\draw[arr] (router.south) -- ++(0,-0.18) -| node[tiny, above, pos=0.25] {diagnostic} (react.north);
+\draw[arr] (fast.south) -- ++(0,-0.25) -| (safety.north west);
+\draw[arr] (react.south) -- ++(0,-0.25) -| (safety.north east);
+\draw[arr] (safety) -- node[tiny, right] {approved / gated} (tools);
+\draw[arr] (tools) -- (ceph);
 
-% Side modules (flanking the paths row, not overlapping)
-\node[mod, fill=purple!12, left=0.8cm of simple]  (planner)  {\textbf{Planner}\\\sub{task decomp.}};
-\node[mod, fill=purple!12, right=0.8cm of react]  (runbooks) {\textbf{Runbooks}\\\sub{multi-step fix}};
-
-% Anomaly detector lives on the far left, taller, spanning both A2 and A3
-\node[mod, fill=purple!12, left=0.8cm of planner, minimum height=2.8cm] (anomaly)
-  {\textbf{Anomaly}\\\textbf{Detector}\\\sub{rule-based}\\\sub{7 categories}};
-
-% Agent-layer band
-\begin{scope}[on background layer]
-  \node[layer=orange!5,
-        fit=(brain)(simple)(react)(engine)(planner)(runbooks)(anomaly)] (agentband) {};
-\end{scope}
-\node[tag, anchor=north west] at ([xshift=4pt, yshift=-2pt]agentband.north west)
-  {Agent layer  \texttt{core/agent\_*}};
-
-% --- Wires inside the agent layer ---
-\draw[arr] (cli.south)  -- ++(0,-0.45) -| (brain.north);
-\draw[arr] (exec.south) -- (brain.north);
-\draw[arr] (eval.south) -- ++(0,-0.45) -| (brain.north);
-
-\draw[arr] (brain.south) -- ++(0,-0.4) -| node[sub, pos=0.25, above] {simple} (simple.north);
-\draw[arr] (brain.south) -- ++(0,-0.4) -| node[sub, pos=0.25, above] {react}  (react.north);
-
-% ReAct self-loop on the LEFT edge (right side is busy with runbooks + LLM line)
-\draw[arr] ([yshift=-0.05cm]react.south west)
-   .. controls +(-0.5,-0.3) and +(-0.5,0) .. node[sub, left, pos=0.5] {$\le 10$ steps}
-   (react.west);
-
-% Planner -> ReAct (planner feeds into multi-step planning)
-\draw[darr] (planner.east) -- (simple.west);
-% Runbooks -> ReAct
-\draw[darr] (runbooks.west) -- (react.east);
-
-% Anomaly -> Engine (alerts trigger actions)
-\draw[darr] (anomaly.south) |- node[sub, pos=0.85, above] {alerts} (engine.west);
-
-% simple / react -> engine
-\draw[arr] (simple.south) -- ++(0,-0.3) -| (engine.north -| simple.south);
-\draw[arr] (react.south)  -- ++(0,-0.3) -| (engine.north -| react.south);
-
-% =====================================================================
-% CORE LAYER
-% =====================================================================
-\node[mod, fill=cyan!12, below=1.4cm of agentband.south, xshift=-5.2cm] (cm)
-  {\textbf{ClusterManager}\\\sub{read+write Ceph}};
-\node[mod, fill=cyan!12, right=0.5cm of cm]   (rados)  {\textbf{RADOSClient}\\\sub{object I/O}};
-\node[mod, fill=cyan!12, right=0.5cm of rados] (vstore){\textbf{RADOSVectorStore}\\\sub{xattr embeddings}};
-\node[mod, fill=cyan!12, right=0.5cm of vstore] (embed){\textbf{EmbeddingGen.}\\\sub{MiniLM 384-d}};
-
-\node[mod, fill=cyan!12, below=0.5cm of rados,  xshift=-1.0cm] (proc)
-  {\textbf{ContentProc.}\\\sub{chunk \;$\cdot$\; encode}};
-\node[mod, fill=cyan!12, right=0.5cm of proc] (rag) {\textbf{RAGSystem}\\\sub{Ceph docs}};
-\node[mod, fill=cyan!12, right=0.5cm of rag]  (llm) {\textbf{LLMProvider}\\\sub{Ollama / OpenAI}};
-
-\begin{scope}[on background layer]
-  \node[layer=cyan!6, fit=(cm)(rados)(vstore)(embed)(proc)(rag)(llm)] (coreband) {};
-\end{scope}
-\node[tag, anchor=north west] at ([xshift=4pt, yshift=-2pt]coreband.north west)
-  {Core layer  \texttt{core/}};
-
-% Engine -> Core (single bundled arrow, into the band's top edge)
-\draw[arr] (engine.south) -- node[sub, right] {tool exec} (engine.south |- coreband.north);
-
-% LLMAgent <-> LLMProvider: route down the right margin, OUTSIDE the agent band,
-% so the line does not cross any agent-layer boxes.
-\coordinate (llmrail) at ([xshift=1.4cm]agentband.east|-brain);
-\draw[bidir] (brain.east) -- node[sub, above, pos=0.5] {LLM I/O} (llmrail) |- (llm.east);
-
-% =====================================================================
-% SERVICES LAYER
-% =====================================================================
-\node[wmod, fill=gray!12, below=1.4cm of coreband.south, xshift=-4.6cm] (indexer)
-  {\textbf{Indexer}\\\sub{batch embed pool}};
-\node[wmod, fill=gray!12, right=0.8cm of indexer]  (searcher)
-  {\textbf{Searcher}\\\sub{semantic query}};
-\node[wmod, fill=gray!12, right=0.8cm of searcher] (watcher)
-  {\textbf{Watcher}\\\sub{pool monitor}};
-
-\begin{scope}[on background layer]
-  \node[layer=gray!8, fit=(indexer)(searcher)(watcher)] (svcband) {};
-\end{scope}
-\node[tag, anchor=north west] at ([xshift=4pt, yshift=-2pt]svcband.north west)
-  {Services layer  \texttt{services/}};
-
-\draw[arr] (indexer.north)  -- (indexer.north  |- coreband.south);
-\draw[arr] (searcher.north) -- (searcher.north |- coreband.south);
-\draw[arr] (watcher.north)  -- (watcher.north  |- coreband.south);
-
-% =====================================================================
-% STORAGE LAYER
-% =====================================================================
-\node[bus, fill=blue!10, below=1.2cm of svcband.south] (ceph)
-  {\textbf{Ceph RADOS Cluster}\\
-   \sub{pool \texttt{testpool} \;$\bullet$\; objects + xattr embeddings \;$\bullet$\; OSD \;$\cdot$\; PG \;$\cdot$\; MON}};
-
-\draw[arr] (svcband.south) -- (ceph.north);
-
-% =====================================================================
-% SIDE: shared config (placed far right of the LLM rail, below the brain)
-% =====================================================================
-\node[mod, fill=yellow!12, right=2.2cm of engine.east,
-      minimum width=1.8cm, minimum height=1.2cm] (cfg)
-  {\textbf{config.yaml}\\\sub{single source}\\\sub{(all layers)}};
-\draw[darr] (cfg.west) -- (engine.east);
-\draw[darr] (cfg.south) |- ([yshift=-0.15cm]llm.east);
+\draw[darr] (ceph.west) -| (anom.south);
+\draw[darr] (anom.north) |- node[tiny, near start, left] {alerts} (router.west);
+\draw[llm] (llm.west) -- (router.east);
+\draw[llm] (llm.south) |- (react.east);
 
 \end{tikzpicture}
 \end{document}
