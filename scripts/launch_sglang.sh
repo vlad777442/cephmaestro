@@ -28,7 +28,9 @@ Usage: $0 <alias> [extra sglang args...]
 
 Available aliases (A100 40GB-tuned):
   gpt-oss-20b       openai/gpt-oss-20b                          (MXFP4,  ~16 GB)
+  deepseek-r1-qwen14b deepseek-ai/DeepSeek-R1-Distill-Qwen-14B    (BF16,   ~28 GB)
   --- Qwen3.5 (requires sglang >= 0.5.10) ---
+  qwen35-9b         Qwen/Qwen3.5-9B                             (BF16,   ~18 GB)
   qwen35-27b        Qwen/Qwen3.5-27B-FP8                        (FP8,    ~27 GB)  ← recommended
   qwen35-35b-moe    Qwen/Qwen3.5-35B-A3B                        (AWQ,    ~18 GB, fast MoE)
   --- Qwen3 (previous gen, still solid) ---
@@ -71,10 +73,41 @@ case "${ALIAS}" in
         EXTRA_ARGS=(
             --context-length 16384
             --mem-fraction-static 0.85
+            --attention-backend triton
+            --sampling-backend pytorch
+            --reasoning-parser gpt-oss
+            --disable-cuda-graph
+            --disable-piecewise-cuda-graph
+        )
+        ;;
+
+    deepseek-r1-qwen14b)
+        MODEL_HF="deepseek-ai/DeepSeek-R1-Distill-Qwen-14B"
+        EXTRA_ARGS=(
+            --context-length 16384
+            --mem-fraction-static 0.82
+            --attention-backend triton
+            --sampling-backend pytorch
+            --reasoning-parser deepseek-r1
+            --disable-cuda-graph
+            --disable-piecewise-cuda-graph
         )
         ;;
 
     # ── Qwen3.5 ──────────────────────────────────────────────────────────────
+    qwen35-9b)
+        # Dense 9B BF16: fits comfortably on a 40 GB A100 with 16k context.
+        # Keep --disable-cuda-graph consistent with the Qwen3.5 27B recipe's
+        # host-specific FlashInfer/JIT workaround.
+        MODEL_HF="Qwen/Qwen3.5-9B"
+        EXTRA_ARGS=(
+            --context-length 16384
+            --mem-fraction-static 0.80
+            --attention-backend triton
+            --reasoning-parser qwen3
+            --disable-cuda-graph
+        )
+        ;;
     qwen35-27b)
         # Dense 27B at FP8: ~27 GB weights, ~11 GB headroom for 8k KV cache.
         # Use the pre-quantized FP8 checkpoint — loading the BF16 base and
@@ -87,6 +120,8 @@ case "${ALIAS}" in
         EXTRA_ARGS=(
             --context-length 16384
             --mem-fraction-static 0.88
+            --attention-backend triton
+            --sampling-backend pytorch
             --reasoning-parser qwen3
             --disable-cuda-graph
         )
@@ -159,13 +194,17 @@ case "${ALIAS}" in
     #         --mem-fraction-static 0.88
     #     )
     #     ;;
-    # gemma3-12b)
-    #     MODEL_HF="google/gemma-3-12b-it"
-    #     EXTRA_ARGS=(
-    #         --context-length 8192
-    #         --mem-fraction-static 0.85
-    #     )
-    #     ;;
+    gemma3-12b)
+        MODEL_HF="google/gemma-3-12b-it"
+        EXTRA_ARGS=(
+            --context-length 8192
+            --mem-fraction-static 0.80
+            --attention-backend triton
+            --sampling-backend pytorch
+            --disable-cuda-graph
+            --disable-piecewise-cuda-graph
+        )
+        ;;
 
     # ── Llama ─────────────────────────────────────────────────────────────────
     llama33-70b)
@@ -180,10 +219,14 @@ case "${ALIAS}" in
         )
         ;;
     llama3-8b)
-        MODEL_HF="meta-llama/Llama-3.1-8B-Instruct"
+        MODEL_HF="unsloth/Meta-Llama-3.1-8B-Instruct"
         EXTRA_ARGS=(
             --context-length 16384
             --mem-fraction-static 0.85
+            --attention-backend triton
+            --sampling-backend pytorch
+            --disable-cuda-graph
+            --disable-piecewise-cuda-graph
         )
         ;;
 

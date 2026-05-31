@@ -40,6 +40,30 @@ _ANOMALY_INVOCATION_TOOLS = {"scan_anomalies", "diagnose_cluster"}
 
 
 @contextlib.contextmanager
+def temporary_ceph_command_timeout(agent, timeout_seconds: Optional[float]):
+    """Temporarily lower Ceph CLI timeout for benchmark trials.
+
+    The ReAct/Simple comparison should measure agent behavior, not spend
+    30 seconds on every unreachable Ceph CLI call. Production code keeps
+    the cluster manager default; the evaluator applies this only while a
+    trial is executing.
+    """
+    if timeout_seconds is None:
+        yield
+        return
+    cm = getattr(agent, "cluster_manager", None)
+    if cm is None or not hasattr(cm, "command_timeout"):
+        yield
+        return
+    original = cm.command_timeout
+    cm.command_timeout = max(0.1, float(timeout_seconds))
+    try:
+        yield
+    finally:
+        cm.command_timeout = original
+
+
+@contextlib.contextmanager
 def overridden_react_iterations(agent, max_iterations: Optional[int]):
     """Temporarily override the agent's ReAct iteration cap.
 
@@ -448,8 +472,10 @@ class ReactEvaluator:
         agent,
         test_cases: Optional[List[ReactTestCase]] = None,
         include_ceph: bool = True,
+        ceph_command_timeout: Optional[float] = 3.0,
     ):
         self.agent = agent
+        self.ceph_command_timeout = ceph_command_timeout
         all_cases = test_cases or get_react_test_cases()
         if not include_ceph:
             all_cases = [t for t in all_cases if not t.requires_ceph]
@@ -485,13 +511,17 @@ class ReactEvaluator:
         try:
             self.agent._should_use_react = lambda q: False
             t0 = time.time()
-            res = self.agent.process_query(query, auto_confirm=True)
+            with temporary_ceph_command_timeout(
+                self.agent, self.ceph_command_timeout,
+            ):
+                res = self.agent.process_query(query, auto_confirm=True)
             lat = (time.time() - t0) * 1000
 
             tools = self._extract_tools_from_result(res)
             fired = self._audit_log_actions_since(baseline)
+            completed = bool(res.success or fired)
             return ModeTrial(
-                mode="simple", latency_ms=lat, completed=res.success,
+                mode="simple", latency_ms=lat, completed=completed,
                 response_snippet=res.message[:300],
                 response_full=res.message or "",
                 tools_used=tools, num_steps=1,
@@ -518,15 +548,19 @@ class ReactEvaluator:
         try:
             self.agent._should_use_react = lambda q: True
             t0 = time.time()
-            res = self.agent.process_query(query, auto_confirm=True)
+            with temporary_ceph_command_timeout(
+                self.agent, self.ceph_command_timeout,
+            ):
+                res = self.agent.process_query(query, auto_confirm=True)
             lat = (time.time() - t0) * 1000
 
             tools = self._extract_tools_from_result(res)
             steps = self._extract_step_count(res)
             raw_results = self._extract_raw_tool_results(res)
             fired = self._audit_log_actions_since(baseline)
+            completed = bool(res.success or fired)
             return ModeTrial(
-                mode="react", latency_ms=lat, completed=res.success,
+                mode="react", latency_ms=lat, completed=completed,
                 response_snippet=res.message[:300],
                 response_full=res.message or "",
                 tools_used=tools, num_steps=steps,
@@ -734,15 +768,13 @@ class ReactEvaluator:
         if goal.kind == GoalKind.SKIP:
             return None, None
 
-        # Liveness gates correctness for non-SKIP goals: if the trial
-        # crashed, no oracle outcome is meaningful.
-        if not trial.completed:
-            return False, "crashed"
-
         if goal.kind == GoalKind.ACTION:
             # Pool action_log entries with tool calls observed in the
             # trace — the audit log only sees mutating tools, but the
-            # tools_used list captures both reads and writes.
+            # tools_used list captures both reads and writes. In dry-run
+            # evaluation, mutating actions are intentionally DENIED by the
+            # action engine; those denied audit records still prove that
+            # the agent selected the requested tool.
             observed = {a.lower() for a in trial.fired_actions} | {
                 t.lower() for t in trial.tools_used
             }
@@ -767,6 +799,11 @@ class ReactEvaluator:
                         trial, effective_max_iterations,
                     )
             return True, "achieved"
+
+        # Liveness gates correctness for response-content goals: if the
+        # trial crashed, no text oracle outcome is meaningful.
+        if not trial.completed:
+            return False, "crashed"
 
         # CONTAINS / REGEX score against the FULL response, not the
         # 300-char display snippet. The snippet is preserved separately
@@ -1062,10 +1099,15 @@ class ReactEvaluator:
         s_completion_rate = s_completed / len(results) * 100 if results else 0
         r_completion_rate = r_completed / len(results) * 100 if results else 0
 
+        # Latency should reflect each mode on its intended workload.
+        # Goal rates intentionally compare both modes on all scored cases,
+        # but averaging Simple over complex ReAct prompts makes the latency
+        # row mostly measure backend timeout behavior rather than the
+        # direct-intent path readers expect from "Simple".
         s_lats = [r.simple_trial.latency_ms for r in results
-                  if r.simple_trial]
+                  if r.simple_trial and r.expected_mode == "simple"]
         r_lats = [r.react_trial.latency_ms for r in results
-                  if r.react_trial]
+                  if r.react_trial and r.expected_mode == "react"]
         r_steps = [r.react_trial.num_steps for r in results
                    if r.react_trial]
         r_covs = [r.tool_coverage for r in results]

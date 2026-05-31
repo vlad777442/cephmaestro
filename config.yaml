@@ -3,7 +3,7 @@ ceph:
   config_file: /etc/ceph/ceph.conf
   client_name: client.admin
   cluster_name: ceph
-  pool_name: testpool
+  pool_name: datapool
 
 # Embedding Configuration
 embedding:
@@ -29,8 +29,8 @@ vectordb:
 llm:
   # Agent configuration
   agent_enabled: true  # Enable natural language agent
-  provider: ollama  # Options: ollama, openai, sglang
-  model: qwen3.5:9b
+  provider: sglang  # Options: ollama, openai, sglang
+  model: llama3-8b
   temperature: 0.1  # Lower = more focused, higher = more creative
   max_tokens: 2000
 

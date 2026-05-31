@@ -7,6 +7,7 @@ and automated remediation.
 """
 
 import logging
+import os
 import subprocess
 import json
 import re
@@ -63,17 +64,35 @@ class CephClusterManager:
     - Capacity planning
     """
     
-    def __init__(self, ceph_config: str = "/etc/ceph/ceph.conf"):
+    def __init__(
+        self,
+        ceph_config: str = "/etc/ceph/ceph.conf",
+        command_timeout: Optional[float] = None,
+    ):
         """
         Initialize cluster manager.
         
         Args:
             ceph_config: Path to ceph.conf
+            command_timeout: Per-command Ceph CLI timeout in seconds.
+                Defaults to CEPH_CMD_TIMEOUT or 30 seconds.
         """
         self.ceph_config = ceph_config
+        self.command_timeout = self._resolve_command_timeout(command_timeout)
         self._cache = {}
         self._cache_timeout = 30  # seconds
         logger.info("Initialized CephClusterManager")
+
+    @staticmethod
+    def _resolve_command_timeout(command_timeout: Optional[float]) -> float:
+        if command_timeout is not None:
+            return max(0.1, float(command_timeout))
+        raw = os.getenv("CEPH_CMD_TIMEOUT", "30")
+        try:
+            return max(0.1, float(raw))
+        except (TypeError, ValueError):
+            logger.warning("Invalid CEPH_CMD_TIMEOUT=%r; using 30s", raw)
+            return 30.0
     
     def _run_ceph_command(self, cmd: List[str], use_json: bool = True,
                           binary: str = "ceph") -> Tuple[bool, Any]:
@@ -104,7 +123,7 @@ class CephClusterManager:
                 full_cmd,
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=self.command_timeout,
                 stdin=subprocess.DEVNULL
             )
             

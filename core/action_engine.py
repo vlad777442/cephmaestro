@@ -365,6 +365,7 @@ class ActionEngine:
         Returns:
             ActionRecord with execution details
         """
+        parameters = self._normalize_parameters(action_name, parameters)
         action_id = f"{action_name}_{int(time.time() * 1000)}"
         risk = self.get_risk_level(action_name, parameters)
         
@@ -408,6 +409,15 @@ class ActionEngine:
         self.action_log.append(record)
         
         return record
+
+    @staticmethod
+    def _normalize_parameters(action_name: str, parameters: Dict[str, Any]) -> Dict[str, Any]:
+        """Accept common LLM aliases before safety checks and execution."""
+        normalized = dict(parameters or {})
+        if action_name in {"config_set", "config_get", "config_show"}:
+            if "who" not in normalized and "daemon" in normalized:
+                normalized["who"] = normalized.pop("daemon")
+        return normalized
     
     def get_risk_level(self, action_name: str, parameters: Optional[Dict[str, Any]] = None) -> ActionRisk:
         """Get the risk level for an action, optionally escalated by parameters."""

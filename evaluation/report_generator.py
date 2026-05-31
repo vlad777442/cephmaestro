@@ -755,6 +755,7 @@ Unnecessary Gate Rate (\%)    & {rpt.unnecessary_gate_rate:.1f} \\
                 f"  ReAct  Completion:  {react.react_completion_rate:.1f}%",
                 f"  Simple Latency:     {react.simple_avg_latency_ms:.0f} ms",
                 f"  ReAct Latency:      {react.react_avg_latency_ms:.0f} ms",
+                "  Latency Scope:      expected-mode workload",
                 f"  ReAct Avg Steps:    {react.react_avg_steps:.1f}",
                 f"  ReAct Tool Covg:    {react.react_tool_coverage:.0%}",
                 f"  Wins (R/S/T):       {react.react_wins}/{react.simple_wins}/{react.ties}",
