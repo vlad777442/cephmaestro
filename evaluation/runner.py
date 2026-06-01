@@ -422,6 +422,7 @@ def main():
         react_report = safety_report = adversarial_safety_report = None
         benign_gating_report = None
         anomaly_report = latency_report = integration_report = None
+        fault_injection_report = None
 
         with Progress(
             SpinnerColumn(),
@@ -465,7 +466,8 @@ def main():
                 integration_report = run_integration(agent, tracker)
 
             if args.fault_injection:  # opt-in only, never in --all
-                run_fault_injection(agent, args.osd_id, tracker)
+                fault_injection_report = run_fault_injection(
+                    agent, args.osd_id, tracker)
 
         # ── generate reports ─────────────────────────────────────────
         effective_output.mkdir(parents=True, exist_ok=True)
@@ -482,6 +484,8 @@ def main():
             benign_gating_report=benign_gating_report,
             anomaly_report=anomaly_report,
             latency_report=latency_report,
+            integration_report=integration_report,
+            fault_injection_report=fault_injection_report,
         )
 
         console.print()

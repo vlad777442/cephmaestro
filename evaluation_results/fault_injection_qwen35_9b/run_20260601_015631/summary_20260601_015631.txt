@@ -5,4 +5,16 @@ Generated: 20260601_015631
 Provider:  sglang
 Model:     qwen35-9b
 
+§7  FAULT INJECTION
+--------------------------------------------------
+  Scenarios:          1
+  Passed/Failed/Skip: 1/0/0
+  [PASS] int04: Fault injection: OSD failure -> agent diagnosis -> recovery
+    - setup        ok   OSD 0 daemon stopped; state confirmed down: True
+    - agent_query  ok   Agent mentioned OSD 0 and diagnosed OSDs [0] are not running.
+    - verify       ok   OSD down detected in cluster health
+    - cleanup      ok   OSD 0 restarted=yes, noout unset
+
+Note: step details were reconstructed from the terminal transcript because the
+previous runner version did not serialize fault-injection reports.
 ======================================================================

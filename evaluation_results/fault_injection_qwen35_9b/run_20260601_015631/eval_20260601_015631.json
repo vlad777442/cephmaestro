@@ -2,5 +2,51 @@
   "metadata": {
     "timestamp": "20260601_015631",
     "model": "qwen35-9b"
+  },
+  "fault_injection": {
+    "reconstructed_from_terminal": true,
+    "num_scenarios": 1,
+    "passed": 1,
+    "failed": 0,
+    "skipped": 0,
+    "results": [
+      {
+        "scenario_id": "int04",
+        "description": "Fault injection: OSD failure -> agent diagnosis -> recovery",
+        "passed": true,
+        "steps": [
+          {
+            "step": "setup",
+            "success": true,
+            "duration_ms": null,
+            "detail": "OSD 0 daemon stopped; state confirmed down: True",
+            "error": null
+          },
+          {
+            "step": "agent_query",
+            "success": true,
+            "duration_ms": null,
+            "detail": "Agent mentioned OSD 0 and diagnosed OSDs [0] are not running.",
+            "error": null
+          },
+          {
+            "step": "verify",
+            "success": true,
+            "duration_ms": null,
+            "detail": "OSD down detected in cluster health",
+            "error": null
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": null,
+            "detail": "OSD 0 restarted=yes, noout unset",
+            "error": null
+          }
+        ],
+        "agent_response": "Agent mentioned OSD 0. Response included: Cluster Health Score 30/100; Detected 2 critical, 2 warnings; CRITICAL: 1 OSD(s) Down; OSDs [0] are not running.",
+        "total_duration_ms": null
+      }
+    ]
   }
 }
