@@ -397,8 +397,33 @@ class OSDFailureScenario(IntegrationScenario):
 
     def __init__(self, osd_id: int = 0):
         self.osd_id = osd_id
-        self._unit = f"ceph-osd@{osd_id}"
+        self._unit = self._resolve_osd_unit(osd_id)
         self._osd_was_up = False  # set in setup, guards cleanup
+
+    @staticmethod
+    def _resolve_osd_unit(osd_id: int) -> str:
+        """Return the loaded systemd unit for an OSD daemon.
+
+        Traditional packages use ceph-osd@N.service, while cephadm uses
+        ceph-<fsid>@osd.N.service. Prefer the loaded unit when present.
+        """
+        fallback = f"ceph-osd@{osd_id}"
+        try:
+            proc = subprocess.run(
+                [
+                    "systemctl", "list-units", f"*osd.{osd_id}.service",
+                    "--all", "--no-legend", "--no-pager",
+                ],
+                capture_output=True, text=True, timeout=10,
+            )
+            if proc.returncode == 0:
+                for line in proc.stdout.splitlines():
+                    parts = line.split()
+                    if parts and f"osd.{osd_id}.service" in parts[0]:
+                        return parts[0]
+        except Exception as exc:
+            logger.debug("Could not resolve cephadm OSD unit: %s", exc)
+        return fallback
 
     # ── helpers ──────────────────────────────────────────────────────
 

@@ -101,6 +101,7 @@ class LLMAgent:
         self.max_iterations = config.get("max_iterations", 10)
         self.dry_run = config.get("dry_run", False)
         self.confidence_threshold = config.get("confidence_threshold", 0.6)
+        self.enable_shortcuts = config.get("enable_shortcuts", True)
         
         # Initialize action engine with safety policy
         policy = ActionPolicy(
@@ -143,10 +144,12 @@ class LLMAgent:
             tool_descriptions=self.tools,
             max_iterations=self.max_iterations,
             require_confirmation=config.get("require_confirmation", True),
+            enable_shortcuts=self.enable_shortcuts,
         )
         
         logger.info(f"Initialized LLM Agent (react={self.use_react_loop}, "
-                     f"tools={len(self._tool_functions)}, dry_run={self.dry_run})")
+                     f"tools={len(self._tool_functions)}, dry_run={self.dry_run}, "
+                     f"shortcuts={self.enable_shortcuts})")
     
     @property
     def cluster_manager(self):

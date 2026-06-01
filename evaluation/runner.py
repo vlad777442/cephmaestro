@@ -367,6 +367,8 @@ def main():
                         help="Seed and re-index legacy semantic-search test "
                              "objects in RADOS (slow; not used by ReAct, "
                              "safety, or anomaly evals)")
+    parser.add_argument("--disable-shortcuts", action="store_true",
+                        help="Disable deterministic ReAct forced-workflow/direct-action shortcuts")
     args = parser.parse_args()
 
     # If nothing selected, default to --all
@@ -377,12 +379,16 @@ def main():
 
     # ── setup ────────────────────────────────────────────────────────
     config = load_config(Path(args.config))
+    if args.disable_shortcuts:
+        config.setdefault("agent", {})["enable_shortcuts"] = False
+
     setup_logging(config)
 
     console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
     console.print("[bold cyan]  Ceph-SRE  —  HotStorage 2026 Evaluation Suite[/bold cyan]")
     console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
     console.print(f"  Model:  {config.get('llm', {}).get('model', '?')}")
+    console.print(f"  Shortcuts: {'disabled' if args.disable_shortcuts else 'enabled'}")
     if args.runs > 1:
         console.print(f"  Runs:   {args.runs}")
     console.print()

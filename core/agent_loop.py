@@ -139,6 +139,7 @@ class ReActAgentLoop:
         max_time: float = MAX_SESSION_TIME,
         require_confirmation: bool = True,
         max_stall: int = MAX_STALL_ITERATIONS,
+        enable_shortcuts: bool = True,
     ):
         """
         Initialize ReAct agent loop.
@@ -151,6 +152,8 @@ class ReActAgentLoop:
             max_time: Maximum session time in seconds
             require_confirmation: Whether destructive actions need confirmation
             max_stall: Consecutive no-tool iterations before forced termination
+            enable_shortcuts: Whether deterministic forced workflow/direct-action
+                shortcuts can bypass the LLM reasoning loop.
         """
         self.llm = llm
         self.tools = tools
@@ -159,6 +162,7 @@ class ReActAgentLoop:
         self.max_time = max_time
         self.require_confirmation = require_confirmation
         self.max_stall = max_stall
+        self.enable_shortcuts = enable_shortcuts
         
         # Destructive actions that need confirmation
         self.destructive_actions = {
@@ -166,7 +170,11 @@ class ReActAgentLoop:
             "set_cluster_flag", "execute_runbook", "reweight_osd",
         }
         
-        logger.info(f"Initialized ReAct Agent Loop (max_iter={max_iterations}, tools={len(tools)})")
+        logger.info(
+            "Initialized ReAct Agent Loop "
+            f"(max_iter={max_iterations}, tools={len(tools)}, "
+            f"shortcuts={enable_shortcuts})"
+        )
 
     def run(
         self,
@@ -198,7 +206,7 @@ class ReActAgentLoop:
 
         logger.info(f"Starting ReAct loop for: '{query}'")
 
-        if auto_confirm:
+        if auto_confirm and self.enable_shortcuts:
             workflow = self._forced_workflow_actions(query)
             if workflow:
                 return self._execute_forced_sequence(
