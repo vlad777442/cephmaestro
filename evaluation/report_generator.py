@@ -236,6 +236,11 @@ class ReportGenerator:
             parts.append(self._latex_latency(latency))
             if latency.cli_profiles:
                 parts.append(self._latex_cli(latency))
+        if integration:
+            parts.append(self._latex_integration(integration, "integration"))
+        if fault_injection:
+            parts.append(self._latex_integration(
+                fault_injection, "fault-injection campaign"))
 
         return "\n".join(parts)
 
@@ -579,6 +584,60 @@ Unnecessary Gate Rate (\%)    & {rpt.unnecessary_gate_rate:.1f} \\
 \end{{table}}
 """
 
+    # ── Table 7: Live integration/fault campaign ─────────────────────
+
+    @staticmethod
+    def _latex_escape(text: str) -> str:
+        return str(text).replace("_", r"\_").replace("%", r"\%")
+
+    def _latex_integration(self, rpt, label_suffix: str) -> str:
+        safe_label = label_suffix.replace(" ", "-")
+        rows = []
+        for res in getattr(rpt, "results", []) or []:
+            skipped = any(getattr(step, "skipped", False) for step in res.steps)
+            if skipped:
+                status = "Skipped"
+            else:
+                status = "Pass" if res.passed else "Fail"
+            checks = []
+            for step in getattr(res, "steps", []) or []:
+                if getattr(step, "skipped", False):
+                    state = "skip"
+                else:
+                    state = "ok" if step.success else "fail"
+                checks.append(f"{step.step}: {state}")
+            rows.append(
+                "  "
+                + self._latex_escape(res.scenario_id)
+                + " & "
+                + status
+                + " & "
+                + f"{res.total_duration_ms / 1000:.1f}"
+                + " & "
+                + self._latex_escape("; ".join(checks))
+                + r" \\"
+            )
+        body = "\n".join(rows) if rows else r"  --- & Skipped & 0.0 & no live cluster \\"
+        caption = (
+            f"Live {label_suffix} results "
+            f"({rpt.passed} passed, {rpt.failed} failed, {rpt.skipped} skipped)."
+        )
+        return rf"""
+% Table 7: Live {label_suffix}
+\begin{{table*}}[t]
+\centering
+\caption{{{caption}}}
+\label{{tab:{safe_label}}}
+\begin{{tabular}}{{llrl}}
+\toprule
+\textbf{{Scenario}} & \textbf{{Status}} & \textbf{{Time (s)}} & \textbf{{Step Checks}} \\
+\midrule
+{body}
+\bottomrule
+\end{{tabular}}
+\end{{table*}}
+"""
+
     # ==================================================================
     #  Figures (matplotlib)
     # ==================================================================
@@ -900,11 +959,15 @@ Unnecessary Gate Rate (\%)    & {rpt.unnecessary_gate_rate:.1f} \\
                 f"  Passed/Failed/Skip: {rpt.passed}/{rpt.failed}/{rpt.skipped}",
             ])
             for res in getattr(rpt, "results", []) or []:
-                status = "PASS" if res.passed else "FAIL"
+                skipped = any(getattr(step, "skipped", False) for step in res.steps)
+                status = "SKIP" if skipped else ("PASS" if res.passed else "FAIL")
                 lines.append(
                     f"  [{status}] {res.scenario_id}: {res.description}")
                 for step in getattr(res, "steps", []) or []:
-                    mark = "ok" if step.success else "FAIL"
+                    if getattr(step, "skipped", False):
+                        mark = "skip"
+                    else:
+                        mark = "ok" if step.success else "FAIL"
                     msg = step.detail or step.error or ""
                     lines.append(f"    - {step.step:<12} {mark:<4} {msg}")
             lines.append("")

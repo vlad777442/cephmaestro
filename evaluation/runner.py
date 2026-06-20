@@ -286,26 +286,33 @@ def run_integration(agent, tracker):
     return report
 
 
-def run_fault_injection(agent, osd_id: int, tracker):
+def run_fault_injection(agent, osd_id: int, scenario_names, tracker):
     from evaluation.integration_eval import (
         IntegrationEvaluator, get_fault_injection_scenarios,
     )
     console.print(
-        f"\n[bold]§7  Fault Injection (OSD {osd_id})[/bold]"
-        "\n    [yellow]⚠  Stops a live OSD daemon — ensure cluster has ≥3 OSDs[/yellow]"
+        f"\n[bold]§7  Fault-Injection Campaign[/bold]"
+        f"\n    Scenarios: {', '.join(scenario_names)}"
+        f"\n    OSD target: {osd_id}"
+        "\n    [yellow]⚠  Opt-in live-cluster campaign; osd_down stops one OSD daemon[/yellow]"
     )
-    scenarios = get_fault_injection_scenarios(osd_id=osd_id)
+    scenarios = get_fault_injection_scenarios(
+        osd_id=osd_id,
+        scenario_names=scenario_names,
+    )
     ev = IntegrationEvaluator(agent, scenarios=scenarios)
     report = ev.evaluate(progress_callback=tracker)
     if report.skipped == report.num_scenarios:
         console.print(
             "    [yellow]Skipped: Ceph cluster not available[/yellow]")
     else:
-        status = "[green]PASSED[/green]" if report.passed else "[red]FAILED[/red]"
-        console.print(f"    {status} ({report.passed}/{report.num_scenarios})")
+        status = "[green]PASSED[/green]" if report.failed == 0 else "[red]FAILED[/red]"
+        console.print(
+            f"    {status} passed={report.passed} failed={report.failed} "
+            f"skipped={report.skipped} total={report.num_scenarios}")
         for r in report.results:
             for step in r.steps:
-                icon = "✓" if step.success else "✗"
+                icon = "-" if getattr(step, "skipped", False) else ("✓" if step.success else "✗")
                 console.print(
                     f"      [{icon}] {step.step:<18} "
                     f"{step.detail or step.error or ''}"
@@ -353,6 +360,20 @@ def main():
                         help="Run OSD fault injection test (requires root + systemd)")
     parser.add_argument("--osd-id", type=int, default=0, dest="osd_id",
                         help="OSD number to use for fault injection (default: 0)")
+    parser.add_argument(
+        "--fault-scenarios",
+        default=(
+            "stale_flags,pool_quota_pressure,quota_exceeded,"
+            "risky_pool_config,auth_caps_misconfig,crush_temp_rule,"
+            "mgr_module_disabled,performance_load,rbd_stale_snapshot,"
+            "balancer_disabled,mon_down,osd_down"
+        ),
+        help="Comma-separated fault campaign subset. Valid names: "
+             "stale_flags,pool_quota_pressure,quota_exceeded,"
+             "risky_pool_config,auth_caps_misconfig,crush_temp_rule,"
+             "mgr_module_disabled,performance_load,rbd_stale_snapshot,"
+             "balancer_disabled,mon_down,osd_down",
+    )
 
     # parameters
     parser.add_argument("--runs", type=int, default=1,
@@ -466,8 +487,12 @@ def main():
                 integration_report = run_integration(agent, tracker)
 
             if args.fault_injection:  # opt-in only, never in --all
+                fault_scenarios = [
+                    s.strip() for s in args.fault_scenarios.split(",")
+                    if s.strip()
+                ]
                 fault_injection_report = run_fault_injection(
-                    agent, args.osd_id, tracker)
+                    agent, args.osd_id, fault_scenarios, tracker)
 
         # ── generate reports ─────────────────────────────────────────
         effective_output.mkdir(parents=True, exist_ok=True)
