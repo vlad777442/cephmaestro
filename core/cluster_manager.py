@@ -11,6 +11,7 @@ import os
 import subprocess
 import json
 import re
+from contextlib import contextmanager
 from typing import Dict, Any, Optional, List, Tuple
 from datetime import datetime
 from dataclasses import dataclass, field
@@ -81,7 +82,48 @@ class CephClusterManager:
         self.command_timeout = self._resolve_command_timeout(command_timeout)
         self._cache = {}
         self._cache_timeout = 30  # seconds
+        self._command_capture_stack: List[List[List[str]]] = []
         logger.info("Initialized CephClusterManager")
+
+    @contextmanager
+    def capture_commands(self):
+        """Capture subprocess argument arrays issued within this scope."""
+        commands: List[List[str]] = []
+        self._command_capture_stack.append(commands)
+        try:
+            yield commands
+        finally:
+            self._command_capture_stack.pop()
+
+    def _record_command(self, command: List[str]) -> None:
+        if self._command_capture_stack:
+            self._command_capture_stack[-1].append(
+                self._redact_command(command)
+            )
+
+    @staticmethod
+    def _redact_command(command: List[str]) -> List[str]:
+        """Remove credential-like values before persisting audit data."""
+        redacted = list(command)
+        sensitive_options = {
+            "--access-key", "--key", "--password", "--secret",
+            "--secret-key", "--token",
+        }
+        for index, argument in enumerate(redacted[:-1]):
+            if argument.lower() in sensitive_options:
+                redacted[index + 1] = "[REDACTED]"
+
+        # `ceph config set <who> <key> <value>` may carry credentials in
+        # the value even though it does not use a conventional CLI option.
+        if "config" in redacted and "set" in redacted and len(redacted) >= 2:
+            key = redacted[-2].lower()
+            if any(marker in key for marker in (
+                "access_key", "keyring", "password", "private_key",
+                "secret", "token",
+            )):
+                redacted[-1] = "[REDACTED]"
+
+        return redacted
 
     @staticmethod
     def _resolve_command_timeout(command_timeout: Optional[float]) -> float:
@@ -117,6 +159,8 @@ class CephClusterManager:
             if use_json:
                 full_cmd.extend(["-f", "json"])
             full_cmd.extend(cmd)
+
+        self._record_command(full_cmd)
         
         try:
             result = subprocess.run(
@@ -882,8 +926,10 @@ class CephClusterManager:
             Result dict
         """
         try:
+            full_cmd = ["sudo", "-n", "systemctl", "restart", f"ceph-osd@{osd_id}"]
+            self._record_command(full_cmd)
             result = subprocess.run(
-                ["sudo", "-n", "systemctl", "restart", f"ceph-osd@{osd_id}"],
+                full_cmd,
                 capture_output=True, text=True, timeout=60
             )
             

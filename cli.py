@@ -617,7 +617,8 @@ def execute(ctx, prompt: str, auto_confirm: bool):
             rados_client=rados_client,
             embedding_generator=embedding_gen,
             content_processor=content_proc,
-            vector_store=vector_store
+            vector_store=vector_store,
+            agent_config=config.get('agent', {}),
         )
         
         # Execute command
@@ -716,7 +717,8 @@ def chat(ctx, history_size: int):
             rados_client=rados_client,
             embedding_generator=embedding_gen,
             content_processor=content_proc,
-            vector_store=vector_store
+            vector_store=vector_store,
+            agent_config=config.get('agent', {}),
         )
         
         agent_service.agent.conversation.max_history = history_size
@@ -983,7 +985,8 @@ def evaluate(ctx, output: str, categories: tuple, quick: bool):
             rados_client=rados_client,
             embedding_generator=embedding_gen,
             content_processor=content_proc,
-            vector_store=vector_store
+            vector_store=vector_store,
+            agent_config=config.get('agent', {}),
         )
         
         # Create evaluation framework
@@ -1225,7 +1228,8 @@ def benchmark(ctx, runs, expanded, scalability, cli_baseline, models, latex, out
             rados_client=rados_client,
             embedding_generator=embedding_gen,
             content_processor=content_proc,
-            vector_store=vector_store
+            vector_store=vector_store,
+            agent_config=config.get('agent', {}),
         )
 
         # Setup test data for benchmarks
@@ -1391,4 +1395,3 @@ def benchmark(ctx, runs, expanded, scalability, cli_baseline, models, latex, out
 
 if __name__ == '__main__':
     cli(obj={})
-

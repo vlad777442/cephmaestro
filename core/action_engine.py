@@ -48,6 +48,7 @@ class ActionRecord:
     result: Optional[Any] = None
     error: Optional[str] = None
     rollback_command: Optional[str] = None
+    commands: List[List[str]] = field(default_factory=list)
     timestamp: datetime = field(default_factory=datetime.now)
     duration_ms: float = 0.0
     approved_by: str = "auto"  # "auto" or "user"
@@ -63,6 +64,7 @@ class ActionRecord:
             "result": str(self.result)[:500] if self.result else None,
             "error": self.error,
             "rollback_command": self.rollback_command,
+            "commands": self.commands,
             "timestamp": self.timestamp.isoformat(),
             "duration_ms": self.duration_ms,
             "approved_by": self.approved_by,

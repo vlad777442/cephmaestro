@@ -1745,13 +1745,15 @@ Provide a clear, technical explanation that would help a storage administrator u
             # Execute through the action engine (with safety checks). The
             # caller's auto_confirm intent — set by process_query and reset
             # in its finally — bypasses the inner approval gate when True.
-            record = self.action_engine.execute_action(
-                action_name=action_name,
-                parameters=params,
-                executor=method,
-                reason=f"User requested {action_name}",
-                force=self._auto_confirm_active,
-            )
+            with self.cluster_manager.capture_commands() as commands:
+                record = self.action_engine.execute_action(
+                    action_name=action_name,
+                    parameters=params,
+                    executor=method,
+                    reason=f"User requested {action_name}",
+                    force=self._auto_confirm_active,
+                )
+            record.commands = commands
             
             if record.status.value == "denied":
                 return OperationResult(
