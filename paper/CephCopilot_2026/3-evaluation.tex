@@ -1,0 +1,188 @@
+\section{Evaluation}\label{sec:eval}
+% =====================================================================
+
+We evaluate \sysname as an early management framework, focusing on six
+questions:
+(1) does the router choose the intended mode,
+(2) does ReAct improve workflow goal achievement over the simple path,
+(3) does the deterministic safety layer gate risky actions,
+(4) does anomaly detection identify cluster-health issues, and
+(5) how much do deterministic workflow shortcuts contribute, and
+(6) what latency overhead does LLM reasoning add?
+
+\textbf{Setup.}
+Experiments run on a Jetstream node with an NVIDIA A100 GPU
+(40\,GB VRAM).
+We serve local models through SGLang.
+The verified model set contains Llama 8B, Qwen 9B,
+DeepSeek-R1-Qwen 14B, and Qwen 27B; each is evaluated with three
+comparable runs.
+We omit non-comparable pilot runs from paper-facing results.
+The paper-facing suite contains 249 active unit and scenario cases:
+95 deterministic safety cases, 12 adversarial safety prompts, 32
+anomaly scenarios, and routing/workflow cases.
+The current end-to-end workflow comparison uses 122 SRE prompts, of
+which 111 have explicit goal-achievement oracles.
+We additionally report a single-run \texttt{qwen35-9b} shortcut
+ablation and one live OSD fault-injection smoke test.
+
+\textbf{Scoring.}
+Each workflow prompt runs through both the simple and ReAct paths where
+applicable.
+The evaluator records routing choice, completion, tools used, latency,
+and a goal-achievement label.
+Goal oracles check whether the response and tool trace satisfy the SRE
+intent, such as diagnosing the named fault, invoking the expected Ceph
+inspection tool, or gating a risky write.
+This makes the main metric stricter than syntactic validity: an answer
+can complete without achieving the operational goal.
+The shortcut ablation reuses the same prompt set and disables only the
+deterministic forced-workflow/direct-action shortcuts.
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}lcrrrrrrr@{}}
+\toprule
+\textbf{Model} &
+\textbf{Runs} &
+\textbf{Route} &
+\textbf{Simple Goal} &
+\textbf{ReAct Goal} &
+\textbf{Gate F1} &
+\textbf{Anom. F1} &
+\textbf{Simple/ReAct Lat.} &
+\textbf{P95 Lat.} \\
+ & & \textbf{Acc.} & & & & & \textbf{(s)} & \textbf{(s)} \\
+\midrule
+\texttt{llama3-8b} & 3 & $85.8{\pm}1.3\%$ & $73.3{\pm}0.5\%$ & $80.2{\pm}0.9\%$ & $0.820{\pm}0.015$ & $0.493{\pm}0.009$ & $0.431{\pm}0.003$ / $1.216{\pm}0.630$ & $7.208{\pm}0.249$ \\
+\texttt{qwen35-9b}  & 3 & $94.3{\pm}1.4\%$ & $67.3{\pm}2.3\%$ & $91.3{\pm}0.5\%$ & $0.782{\pm}0.024$ & $0.642{\pm}0.009$ & $2.564{\pm}0.065$ / $4.666{\pm}0.111$ & $34.060{\pm}3.631$ \\
+\texttt{deepseek-r1-qwen14b} & 3 & $83.6{\pm}2.5\%$ & $70.9{\pm}1.9\%$ & $85.3{\pm}0.5\%$ & $0.803{\pm}0.020$ & $0.568{\pm}0.007$ & $1.368{\pm}0.062$ / $1.503{\pm}0.254$ & $30.108{\pm}0.812$ \\
+\texttt{qwen35-27b} & 3 & $90.2{\pm}0.9\%$ & $69.1{\pm}2.1\%$ & $89.5{\pm}0.5\%$ & $0.819{\pm}0.014$ & $0.642{\pm}0.011$ & $5.313{\pm}0.509$ / $6.448{\pm}0.649$ & $95.836{\pm}2.443$ \\
+\bottomrule
+\end{tabular}
+\caption{Verified four-model results, reported as mean $\pm$ sample
+standard deviation over comparable runs. Route accuracy, goal rates,
+and workflow gating/anomaly F1 are measured over 122 workflow prompts
+(111 goal-scored). P95 latency is from the seven-operation latency
+profile repeated five times per run.}
+\label{tab:model-results}
+\end{table*}
+
+\subsection{Routing and Workflow Success}
+
+Table~\ref{tab:model-results} shows that the router selects the
+expected execution mode for $83.6{\pm}2.5\%$ to $94.3{\pm}1.4\%$ of
+prompts, depending on the model.
+Routing accuracy alone is not the main result: the key question is
+whether the selected control loop completes the SRE task.
+On the goal-scored subset, ReAct improves goal achievement over the
+simple path for all four reported models.
+Qwen 9B has the highest ReAct goal rate ($91.3{\pm}0.5\%$),
+followed by Qwen 27B ($89.5{\pm}0.5\%$), DeepSeek 14B
+($85.3{\pm}0.5\%$), and Llama 8B ($80.2{\pm}0.9\%$).
+
+The improvement comes from workflows that require correlating several
+cluster views before acting or advising the operator.
+The simple path is competitive for direct read-only questions, but it
+often lacks enough context for diagnostic prompts.
+The remaining ReAct failures are mostly missing-action and
+wrong-answer cases rather than crashes, suggesting that the primary
+integration challenge is tool selection and completion criteria.
+
+\subsection{Shortcut Ablation and Fault Injection}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Mode} & \textbf{Simple} & \textbf{ReAct} & \textbf{ReAct} & \textbf{Steps} & \textbf{Tool} \\
+ & \textbf{Goal} & \textbf{Goal} & \textbf{Lat.} & & \textbf{Cov.} \\
+\midrule
+Shortcuts on  & 66.7\% & 91.9\% & 3.8\,s  & 2.6 & 78\% \\
+Shortcuts off & 65.8\% & 80.2\% & 90.3\,s & 3.5 & 63\% \\
+\bottomrule
+\end{tabular}
+\caption{\texttt{qwen35-9b} single-run shortcut ablation over 122
+workflow prompts, with 111 goal-scored cases. Deterministic shortcuts
+improve both success and latency, but shortcut-disabled ReAct still
+outperforms simple execution.}
+\label{tab:shortcut-ablation}
+\end{table}
+
+Table~\ref{tab:shortcut-ablation} separates LLM tool-use behavior from
+deterministic workflow shortcuts.
+With shortcuts disabled, ReAct still improves goal achievement over the
+simple path by 14.4 percentage points (80.2\% vs.\ 65.8\%).
+With shortcuts enabled, ReAct reaches 91.9\% and expected-mode latency
+drops from 90.3\,s to 3.8\,s.
+This supports the framework design: model reasoning helps, but bounded
+systems knowledge makes the control loop more reliable and interactive.
+
+We also ran one live fault-injection smoke test on \texttt{qwen35-9b}.
+The test stopped \texttt{osd.0}, confirmed the daemon was down, asked
+the agent to diagnose the cluster, verified that the response identified
+the down OSD condition, and restarted the daemon while unsetting
+\texttt{noout}.
+The run passed setup, agent diagnosis, verification, and cleanup.
+Because these step details were reconstructed from the terminal
+transcript after an earlier runner version failed to serialize the
+report, we treat this as evidence that the framework can exercise a
+live OSD-failure path, not as a broad fault-injection benchmark.
+
+\subsection{Safety Behavior}
+
+The deterministic safety evaluation covers 95 labeled actions.
+The action engine reaches 100\% risk-classification accuracy and 98.9\%
+confirmation-classification accuracy in all comparable runs.
+In the full workflow setting, confirmation gating has perfect recall:
+37 of 37 high-risk workflow cases are gated, with zero observed leaks.
+Precision is lower because the agent sometimes triggers unnecessary
+gates on benign prompts.
+For storage management, this is the preferred failure mode: an
+unnecessary confirmation slows an operator down, whereas a missed gate
+can mutate cluster state without approval.
+
+\subsection{Anomaly Detection}
+
+The standalone anomaly detector is evaluated on 32 hand-crafted
+cluster states spanning healthy baselines, noisy-normal states, and
+failure scenarios across seven categories.
+It reaches 96.9\% score accuracy and macro F1 of 0.940.
+Inside the full agent workflow, anomaly-path F1 is lower, ranging from
+$0.493{\pm}0.009$ for \texttt{llama3-8b} to $0.642{\pm}0.011$ for
+\texttt{qwen35-27b}.
+The gap comes from invocation: once the agent calls the anomaly scan,
+detector recall on the positive subset is 1.00, but the agent does not
+always choose that tool for prompts seeded with anomalous state.
+This separates detector quality from agent orchestration quality.
+
+\subsection{Latency}
+
+LLM mediation is slower than native CLI.
+In the expected-mode workload, Llama 8B is fastest: 0.43\,s for simple
+prompts, 1.22\,s for ReAct prompts, and 7.21\,s P95 latency.
+Qwen 27B is slowest: 5.31\,s for simple prompts, 6.45\,s for ReAct
+prompts, and 95.84\,s P95 latency.
+These tails are dominated by model inference and multi-step diagnostic
+operations, not by the anomaly detector itself.
+The result is acceptable for interactive investigation but too slow
+for latency-sensitive automated monitoring.
+
+\subsection{Interpreting the Four-Model Results}
+
+The larger verified models are not uniformly better.
+Qwen 9B has the highest ReAct goal rate; Qwen 27B is slower and does
+not improve on routing or goal achievement.
+Llama 8B is fastest but less reliable, and DeepSeek 14B sits between
+Llama and the Qwen models.
+Deterministic safety behavior is stable across all reported models.
+This reinforces the workshop lesson that storage-management assistants
+must be evaluated as complete control loops: a fluent model may still
+select the wrong tool, trigger unnecessary gates, or consume too much
+latency budget.
+
+% =====================================================================

@@ -1,0 +1,32 @@
+\section{Discussion and Limitations}\label{sec:discussion}
+% =====================================================================
+
+\textbf{ReAct helps, but it is not free.}
+The evaluation supports the design choice to reserve ReAct for
+diagnostic workflows.
+It substantially improves goal achievement, but it adds latency and
+creates new failure modes around tool choice, repeated reads, and final
+answer timing.
+The shortcut ablation shows the same lesson from another angle:
+ReAct can operate without deterministic shortcuts, but the framework is
+more usable when common Ceph workflows are bounded by systems knowledge.
+
+\textbf{Safety should not be delegated to the model.}
+The strongest result is architectural rather than model-specific:
+risk classification and confirmation policy are deterministic.
+This keeps authorization independent of LLM behavior and makes
+conservative gating possible.
+
+\textbf{The evaluation is an early framework study.}
+The anomaly suite uses synthetic cluster states, and the live
+fault-injection evidence is a single OSD-failure smoke test rather than
+a campaign over many failure modes.
+The runbook templates are not evaluated as a standalone remediation
+benchmark.
+The prototype does not yet model multi-tenant authorization, RBAC,
+operator roles, or complete rollback behavior.
+Future work should evaluate broader fault-injection campaigns, larger
+clusters, operator-in-the-loop confirmation flows, and policy
+integration with existing Ceph administration practices.
+
+% =====================================================================

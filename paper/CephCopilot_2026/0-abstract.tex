@@ -1,0 +1,93 @@
+% % \begin{abstract}
+% %Modern distributed storage systems such as Ceph are foundational to data-intensive and scientific computing, offering scalability, fault tolerance, and flexible data services across heterogeneous hardware. However, as these systems continue to evolve, their management interfaces have grown increasingly complex, exposing operators to a large number of low-level commands, configuration options, and interdependent system states. Translating high-level management intents, such as diagnosing cluster health issues, reconfiguring storage policies, or performing recovery operations, into correct sequences of actions remains a challenging and error-prone process, particularly at scale.
+
+% %In this paper, we present an LLM-based AI agent designed to ease the management of complex distributed storage systems by enabling intent-driven interaction with a Ceph cluster. The agent accepts high-level management intents expressed in natural language, reasons over live cluster state, and generates multi-step management workflows consisting of executable Ceph commands. By serving as an abstraction layer between operators and low-level storage interfaces, the agent aims to reduce the cognitive burden of storage management while preserving correct system behavior. We focus our evaluation on the correctness of intent translation and execution. We define correctness criteria based on intent fulfillment, command validity, and resulting cluster state, and assess the agent across representative Ceph management scenarios, including health diagnosis, configuration changes, and recovery workflows. Our results indicate that LLM-based agents can correctly translate high-level intents into effective management actions, highlighting their potential to simplify interaction with increasingly complex storage systems.
+
+% % Managing Ceph storage clusters remains largely manual: administrators
+% % chain CLI commands, interpret JSON output, and follow ad-hoc runbooks
+% % to diagnose failures.
+% % We present \sysname, an autonomous agent that runs \emph{locally} on
+% % commodity storage nodes and replaces brittle operator scripts with a
+% % \emph{hybrid control loop}.
+% % A \emph{Fast Path} handles routine queries (``list pools'', ``OSD
+% % status'') through deterministic intent classification in a single
+% % LLM call, while an \emph{Agent Path} activates a multi-step
+% % \emph{ReAct} reasoning loop for complex diagnostics
+% % (``fix degraded PGs'').
+% % Both paths are protected by a four-tier safety framework that
+% % classifies every action by risk level and gates destructive operations
+% % on explicit confirmation.
+% % We evaluate \sysname on an NVIDIA P100 node with five quantised
+% % LLMs (3.8\,B--14\,B parameters) across 161 test cases spanning
+% % intent classification, autonomous reasoning, safety enforcement,
+% % and anomaly detection.
+% % A 7\,B model achieves 85.5\% intent accuracy with 6\,s mean latency,
+% % while safety classification and anomaly detection reach 100\%
+% % accuracy regardless of model size---validating our design choice to
+% % decouple deterministic safety logic from probabilistic LLM inference.
+% % \end{abstract}
+% \begin{abstract}
+% Ceph administration remains a command-driven operational task:
+% operators inspect health checks, OSD state, placement groups, pools,
+% monitors, capacity, and performance counters, then stitch those signals
+% together into a remediation plan.
+% Large language model (LLM) agents offer a natural interface for this
+% work, but direct autonomous control is risky in storage systems because
+% model errors can trigger disruptive or destructive actions.
+% We present \sysname, a prototype assistant for Ceph cluster management
+% that combines LLM-based routing and ReAct-style tool use with
+% deterministic systems guardrails.
+% \sysname uses a dual-mode control loop: routine single-step requests
+% take a fast path, while diagnostic workflows enter a bounded
+% Thought--Action--Observation loop over Ceph management tools.
+% Every selected action is checked by a deterministic action engine that
+% assigns risk levels, gates writes, supports dry-run execution, applies
+% rate limits, and records an audit log.
+% We evaluate the prototype on four local SGLang-served models using
+% workflow, safety, anomaly, and latency tests.
+% Across three comparable runs per model and 122 workflow prompts,
+% ReAct improves goal achievement over the simple path for all reported
+% models; \texttt{qwen35-9b} achieves the highest ReAct goal rate
+% ($91.3{\pm}0.5\%$), while \texttt{llama3-8b} is fastest but reaches a
+% lower ReAct goal rate ($80.2{\pm}0.9\%$).
+% Deterministic risk classification reaches 100\% accuracy on 95
+% labeled actions across all models.
+% These early results suggest that LLM agents can help structure Ceph
+% operations, but only when model-selected actions remain behind
+% conventional safety mechanisms.
+% \end{abstract}
+\begin{abstract}
+Ceph administration remains a command-driven operational task.
+Operators inspect health checks, OSD state, placement groups, pools,
+capacity, topology, and performance counters, then stitch those signals
+into a remediation plan.
+Large language model (LLM) agents offer a natural interface for this
+work, but direct autonomous control is risky in storage systems because
+model errors can trigger disruptive actions.
+We present \sysname, a framework for LLM-assisted Ceph cluster
+management.
+\sysname maps natural-language requests into audited management
+workflows using three components: a finite registry of 112 typed Ceph
+tools, a dual-mode execution loop for fast queries and bounded
+diagnostics, and a deterministic action engine that controls writes,
+dry-run behavior, rate limits, and audit records.
+The LLM plans and routes; the framework retains authority over what can
+reach the cluster.
+We evaluate \sysname on four local SGLang-served models using workflow,
+safety, anomaly, and latency tests.
+Across three comparable runs per model and 122 workflow prompts,
+ReAct improves goal achievement over the simple path for all reported
+models; \texttt{qwen35-9b} achieves the highest ReAct goal rate
+($91.3{\pm}0.5\%$), while \texttt{llama3-8b} is fastest but reaches a
+lower ReAct goal rate ($80.2{\pm}0.9\%$).
+Deterministic risk classification reaches 100\% accuracy on 95
+labeled actions across all models.
+A \texttt{qwen35-9b} shortcut ablation shows that ReAct remains useful
+without deterministic workflow shortcuts (80.2\% vs.\ 65.8\% simple
+goal rate), while shortcuts raise ReAct to 91.9\% and reduce latency
+from 90.3\,s to 3.8\,s.
+Live OSD fault-injection smoke test passes setup, agent diagnosis,
+verification, and cleanup.
+These results suggest that Ceph management agents should be built as
+guarded systems frameworks, not as unconstrained command generators.
+\end{abstract}
