@@ -417,6 +417,13 @@ class LLMAgent:
             t_exec_start = time.time()
             result = self.execute_operation(intent)
             t_exec_end = time.time()
+
+            # The single-intent path runs exactly one tool (the classified
+            # operation). Record it under data['tools_used'] so downstream
+            # consumers (evaluation oracle, audit log) get a consistent
+            # tools_used list regardless of which routing path handled the
+            # query — the ReAct path already populates this key.
+            self._record_tools_used(result, [intent.operation.value])
             
             total_ms = (t_exec_end - start_time) * 1000
             llm_ms = (t_llm_end - t_llm_start) * 1000
@@ -455,6 +462,19 @@ class LLMAgent:
         finally:
             self._auto_confirm_active = False
             self._current_prompt = ""
+
+    @staticmethod
+    def _record_tools_used(result: OperationResult, tools: List[str]) -> None:
+        """Attach a tools_used list to result.data without clobbering it.
+
+        Keeps tool reporting consistent across the ReAct, single-intent, and
+        multi-step paths. Only fills the key when absent, so a path that
+        already recorded richer trace data wins.
+        """
+        if isinstance(result.data, dict):
+            result.data.setdefault("tools_used", tools)
+        elif result.data is None:
+            result.data = {"tools_used": tools}
 
     def _process_with_react(
         self, prompt: str, auto_confirm: bool, start_time: float,
@@ -576,7 +596,10 @@ class LLMAgent:
         final_result = OperationResult(
             success=all_success,
             operation=last_operation,
-            data={"steps": [r.to_dict() for r in results]},
+            data={
+                "steps": [r.to_dict() for r in results],
+                "tools_used": [r.operation.value for r in results],
+            },
             message=combined_message,
             execution_time=time.time() - start_time
         )

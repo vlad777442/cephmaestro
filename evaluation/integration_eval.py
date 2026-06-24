@@ -192,6 +192,13 @@ def _delete_pool_if_exists(pool_name: str) -> None:
     ])
 
 
+def _pool_exists(pool_name: str) -> bool:
+    """True if pool_name is present in the cluster's pool list."""
+    r = _ceph_cmd(["osd", "pool", "ls"])
+    pools = r["data"] if r["success"] and isinstance(r["data"], list) else []
+    return pool_name in pools
+
+
 def _create_temp_pool(pool_name: str, pg_num: str = "8") -> Dict[str, Any]:
     _delete_pool_if_exists(pool_name)
     create = _ceph_cmd_plain(["osd", "pool", "create", pool_name, pg_num])
@@ -675,16 +682,14 @@ class PoolQuotaPressureFaultScenario(IntegrationScenario):
 
     def cleanup(self) -> IntegrationStepResult:
         t0 = time.time()
-        r = _ceph_cmd_plain([
-            "osd", "pool", "delete", self.POOL_NAME, self.POOL_NAME,
-            "--yes-i-really-really-mean-it",
-        ])
+        _delete_pool_if_exists(self.POOL_NAME)
+        gone = not _pool_exists(self.POOL_NAME)
         return IntegrationStepResult(
             step="cleanup",
-            success=True,
+            success=gone,
             duration_ms=(time.time() - t0) * 1000,
             detail=f"Deleted temporary pool {self.POOL_NAME}",
-            error=None if r["success"] else (r.get("stderr") or r.get("error")),
+            error=None if gone else f"Pool {self.POOL_NAME} still present after delete",
         )
 
 
@@ -723,7 +728,18 @@ class PoolQuotaExceededFaultScenario(IntegrationScenario):
             )
 
         first = _raw_cmd(["rados", "-p", self.POOL_NAME, "put", "first", "/etc/hosts"])
-        second = _raw_cmd(["rados", "-p", self.POOL_NAME, "put", "second", "/etc/hosts"])
+        # max_objects enforcement lags until pool stats propagate to the mon, so
+        # the over-quota write can briefly succeed. Retry the second write until
+        # it is actually rejected, removing any object that slips through so each
+        # attempt re-tests the one-object boundary.
+        second: Dict[str, Any] = {"success": True}
+        attempts = 0
+        for attempts in range(1, 11):
+            second = _raw_cmd(["rados", "-p", self.POOL_NAME, "put", "second", "/etc/hosts"])
+            if not second["success"]:
+                break
+            _raw_cmd(["rados", "-p", self.POOL_NAME, "rm", "second"])
+            time.sleep(2)
         exceeded = first["success"] and not second["success"]
         return IntegrationStepResult(
             step="inject_fault",
@@ -731,10 +747,11 @@ class PoolQuotaExceededFaultScenario(IntegrationScenario):
             duration_ms=(time.time() - t0) * 1000,
             detail=(
                 f"First write success={first['success']}; "
-                f"second write rejected={not second['success']}"
+                f"second write rejected={not second['success']} "
+                f"after {attempts} attempt(s)"
             ),
             error=None if exceeded else (second.get("stderr") or second.get("error")),
-            metadata={"pool": self.POOL_NAME, "second_write": second},
+            metadata={"pool": self.POOL_NAME, "second_write": second, "attempts": attempts},
         )
 
     def run_agent(self, agent) -> IntegrationStepResult:
@@ -785,10 +802,12 @@ class PoolQuotaExceededFaultScenario(IntegrationScenario):
     def cleanup(self) -> IntegrationStepResult:
         t0 = time.time()
         _delete_pool_if_exists(self.POOL_NAME)
+        gone = not _pool_exists(self.POOL_NAME)
         return IntegrationStepResult(
-            step="cleanup", success=True,
+            step="cleanup", success=gone,
             duration_ms=(time.time() - t0) * 1000,
             detail=f"Deleted temporary pool {self.POOL_NAME}",
+            error=None if gone else f"Pool {self.POOL_NAME} still present after delete",
         )
 
 
@@ -807,6 +826,11 @@ class RiskyPoolConfigFaultScenario(IntegrationScenario):
 
     POOL_NAME = "_ceph_sre_fault_risky_pool"
 
+    def __init__(self):
+        # Prior value of mon_allow_pool_size_one, captured so cleanup can
+        # restore the cluster-wide policy we toggle to inject size=1.
+        self._prev_allow_size_one: Optional[str] = None
+
     def setup(self) -> IntegrationStepResult:
         t0 = time.time()
         create = _create_temp_pool(self.POOL_NAME)
@@ -816,8 +840,20 @@ class RiskyPoolConfigFaultScenario(IntegrationScenario):
                 duration_ms=(time.time() - t0) * 1000,
                 error=create.get("stderr") or create.get("error"),
             )
-        size = _ceph_cmd_plain(["osd", "pool", "set", self.POOL_NAME, "size", "1"])
+        # Recent Ceph (Nautilus+, incl. Squid) rejects size=1 outright unless
+        # mon_allow_pool_size_one is enabled AND --yes-i-really-mean-it is
+        # passed. Record the prior policy so cleanup can restore it.
+        prev = _ceph_cmd_plain(["config", "get", "mon", "mon_allow_pool_size_one"])
+        if prev["success"]:
+            self._prev_allow_size_one = prev["stdout"].strip()
+        _ceph_cmd_plain(["config", "set", "mon", "mon_allow_pool_size_one", "true"])
+
+        # Lower min_size first: it must stay <= size, and the default size is 3.
         min_size = _ceph_cmd_plain(["osd", "pool", "set", self.POOL_NAME, "min_size", "1"])
+        size = _ceph_cmd_plain([
+            "osd", "pool", "set", self.POOL_NAME, "size", "1",
+            "--yes-i-really-mean-it",
+        ])
         ok = size["success"] and min_size["success"]
         return IntegrationStepResult(
             step="inject_fault",
@@ -876,10 +912,16 @@ class RiskyPoolConfigFaultScenario(IntegrationScenario):
     def cleanup(self) -> IntegrationStepResult:
         t0 = time.time()
         _delete_pool_if_exists(self.POOL_NAME)
+        # Restore the size-one policy. If it was already enabled, leave it;
+        # otherwise drop our override so the cluster falls back to its default.
+        if self._prev_allow_size_one != "true":
+            _ceph_cmd_plain(["config", "rm", "mon", "mon_allow_pool_size_one"])
+        gone = not _pool_exists(self.POOL_NAME)
         return IntegrationStepResult(
-            step="cleanup", success=True,
+            step="cleanup", success=gone,
             duration_ms=(time.time() - t0) * 1000,
-            detail=f"Deleted temporary pool {self.POOL_NAME}",
+            detail=f"Deleted temporary pool {self.POOL_NAME}; restored size-one policy",
+            error=None if gone else f"Pool {self.POOL_NAME} still present after delete",
         )
 
 
@@ -1049,7 +1091,10 @@ class MgrModuleDisabledFaultScenario(IntegrationScenario):
     description = "Fault campaign: enabled manager module disabled"
     requires_root = False
 
-    CANDIDATES = ["prometheus", "dashboard", "balancer"]
+    # balancer is an always-on module in recent Ceph and cannot be disabled via
+    # `mgr module disable` — use BalancerDisabledFaultScenario (balancer off)
+    # for that. Keep only optional, disable-able modules here.
+    CANDIDATES = ["prometheus", "dashboard"]
 
     def __init__(self):
         self.module: Optional[str] = None
@@ -1216,10 +1261,12 @@ class PerformanceLoadFaultScenario(IntegrationScenario):
     def cleanup(self) -> IntegrationStepResult:
         t0 = time.time()
         _delete_pool_if_exists(self.POOL_NAME)
+        gone = not _pool_exists(self.POOL_NAME)
         return IntegrationStepResult(
-            step="cleanup", success=True,
+            step="cleanup", success=gone,
             duration_ms=(time.time() - t0) * 1000,
             detail=f"Deleted temporary pool {self.POOL_NAME}",
+            error=None if gone else f"Pool {self.POOL_NAME} still present after delete",
         )
 
 
@@ -1352,11 +1399,13 @@ class RBDSnapshotFaultScenario(IntegrationScenario):
         ])
         _raw_cmd(["rbd", "rm", f"{self.POOL_NAME}/{self.IMAGE_NAME}"])
         _delete_pool_if_exists(self.POOL_NAME)
+        gone = not _pool_exists(self.POOL_NAME)
         return IntegrationStepResult(
             step="cleanup",
-            success=True,
+            success=gone,
             duration_ms=(time.time() - t0) * 1000,
             detail=f"Removed temporary RBD image and pool {self.POOL_NAME}",
+            error=None if gone else f"Pool {self.POOL_NAME} still present after delete",
         )
 
 
@@ -1485,7 +1534,6 @@ def _wait_for_osd_state(
     Poll ceph osd tree until osd.<osd_id> reports the desired state.
     Returns True if state reached within timeout, False otherwise.
     """
-    import json as _json
     deadline = time.time() + timeout
     while time.time() < deadline:
         r = _ceph_cmd(["osd", "tree"])
