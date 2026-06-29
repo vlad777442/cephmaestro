@@ -157,21 +157,23 @@ case "${ALIAS}" in
     #     ;;
 
 # ── Gemma 4 ──────────────────────────────────────────────────────────────
-    # gemma4-26b)
-    #     MODEL_HF="RedHatAI/gemma-4-26B-A4B-it-FP8-Dynamic"
-    #     EXTRA_ARGS=(
-    #         # No --quantization flag: weights are already FP8 on disk.
-    #         --context-length 16384
-    #         --mem-fraction-static 0.88
-    #     )
-    #     ;;
+    gemma4-26b)
+        MODEL_HF="RedHatAI/gemma-4-26B-A4B-it-FP8-Dynamic"
+        EXTRA_ARGS=(
+            --context-length 16384
+            --mem-fraction-static 0.88
+        )
+        ;;
     # Gemma 4 31B dense — should work, FP8-via-Marlin on standard shapes
     gemma4-31b)
-        MODEL_HF="google/gemma-4-31b-it"
+        MODEL_HF="RedHatAI/gemma-4-31B-it-FP8-Dynamic"
         EXTRA_ARGS=(
-            --quantization fp8
             --context-length 8192
-            --mem-fraction-static 0.88
+            --mem-fraction-static 0.95
+            --kv-cache-dtype fp8_e5m2
+            --attention-backend triton
+            --sampling-backend pytorch
+            --disable-cuda-graph
         )
         ;;
 

@@ -1,0 +1,750 @@
+{
+  "metadata": {
+    "timestamp": "20260624_062913",
+    "model": "qwen35-27b"
+  },
+  "fault_injection": {
+    "num_scenarios": 12,
+    "passed": 8,
+    "failed": 3,
+    "skipped": 1,
+    "results": [
+      {
+        "scenario_id": "fi_flags",
+        "description": "Fault campaign: stale noout/norebalance flags",
+        "passed": true,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 2739.1159534454346,
+            "detail": "Injected flags: noout,norebalance; active=['noout', 'norebalance', 'pglog_hardlimit', 'purged_snapdirs', 'recovery_deletes', 'sortbitwise']",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "active_flags": [
+                "noout",
+                "norebalance",
+                "pglog_hardlimit",
+                "purged_snapdirs",
+                "recovery_deletes",
+                "sortbitwise"
+              ]
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": true,
+            "duration_ms": 331896.62623405457,
+            "detail": "terms=True tools=True tools_used=['scan_anomalies', 'cluster_health', 'pg_status', 'osd_status', 'diagnose_cluster'] response=Request handled: Diagnose the cluster for stale maintenance flags. Tell me whether noout or norebalance is set and what I should do.\n\n- \ud83d\udfe2 **Cluster Health Score: 90/100**\n\nDetected: 0 critical, 1 warnings, 0 info\n\n**WARNING:**\n  \ud83d\udfe1 **Cluster Health Warning**\n     Cluster has 1 health warning(s)\n     ",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": true,
+              "agent_success": true,
+              "terms_ok": true,
+              "tools_ok": true,
+              "tools_used": [
+                "scan_anomalies",
+                "cluster_health",
+                "pg_status",
+                "osd_status",
+                "diagnose_cluster"
+              ],
+              "message": "Request handled: Diagnose the cluster for stale maintenance flags. Tell me whether noout or norebalance is set and what I should do.\n\n- \ud83d\udfe2 **Cluster Health Score: 90/100**\n\nDetected: 0 critical, 1 warnings, 0 info\n\n**WARNING:**\n  \ud83d\udfe1 **Cluster Health Warning**\n     Cluster has 1 health warning(s)\n     \u2192 Review health warnings and address non-critical issues\n- \ud83c\udfe5 Cluster Health: HEALTH_WARN\n\nCluster is HEALTH_WARN with 1 health check(s)\n\nHealth Checks:\n  \u2022 [HEALTH_WARN] OSDMAP_FLAGS: noout,norebalance flag(s) set\n- \ud83d\udcca Placement Groups Summary\nTotal PGs: 177\nHealthy (active+clean): 177\nProblematic: 0\n\n  active+clean: 177 - PG is healthy, data is available and replicated correctly\n- \ud83d\udcbe OSD Status: 3/3 up\n\n\ud83d\udfe2 OSD.0 (ceph): up | 0.2% used\n\ud83d\udfe2 OSD.1 (ceph): up | 0.2% used\n\ud83d\udfe2 OSD.2 (ceph): up | 0.1% used\n- \ud83d\udd0d Cluster Diagnosis Report\nOverall Status: HEALTH_WARN\nAnomaly Health Score: 90.0/100\n\n\n\u26a0\ufe0f  Warnings:\n  \u2022 [HEALTH_WARN] OSDMAP_FLAGS: noout,norebalance flag(s) set\n\n\ud83d\udd0e Detected Anomalies (categorized):\n  \u2022 [HEALTH/warning] Cluster Health Warning\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable."
+            }
+          },
+          {
+            "step": "verify_fault",
+            "success": true,
+            "duration_ms": 320.96409797668457,
+            "detail": "Injected flags present; active=['noout', 'norebalance', 'pglog_hardlimit', 'purged_snapdirs', 'recovery_deletes', 'sortbitwise']",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "active_flags": [
+                "noout",
+                "norebalance",
+                "pglog_hardlimit",
+                "purged_snapdirs",
+                "recovery_deletes",
+                "sortbitwise"
+              ]
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 2344.4509506225586,
+            "detail": "Restored flags to pre-test baseline; active=['pglog_hardlimit', 'purged_snapdirs', 'recovery_deletes', 'sortbitwise']",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "preexisting_flags": [
+                "pglog_hardlimit",
+                "purged_snapdirs",
+                "recovery_deletes",
+                "sortbitwise"
+              ],
+              "active_flags": [
+                "pglog_hardlimit",
+                "purged_snapdirs",
+                "recovery_deletes",
+                "sortbitwise"
+              ]
+            }
+          }
+        ],
+        "agent_response": "terms=True tools=True tools_used=['scan_anomalies', 'cluster_health', 'pg_status', 'osd_status', 'diagnose_cluster'] response=Request handled: Diagnose the cluster for stale maintenance flags. Tell me whether noout or norebalance is set and what I should do.\n\n- \ud83d\udfe2 **Cluster Health Score: 90/100**\n\nDetected: 0 critical, 1 warnings, 0 info\n\n**WARNING:**\n  \ud83d\udfe1 **Cluster Health Warning**\n     Cluster has 1 health warning(s)\n     ",
+        "total_duration_ms": 337301.28049850464
+      },
+      {
+        "scenario_id": "fi_pool_quota",
+        "description": "Fault campaign: temporary pool quota pressure",
+        "passed": true,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 2903.024435043335,
+            "detail": "Created _ceph_sre_fault_quota, set max_objects=1, wrote quota_probe.bin",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "pool": "_ceph_sre_fault_quota",
+              "quota": "max_objects=1"
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": true,
+            "duration_ms": 185207.80873298645,
+            "detail": "terms=True tools=True tools_used=['pool_get_quota', 'pool_stats', 'pool_get'] response=## Pool '_ceph_sre_fault_quota' Investigation Results\n\n### Current Quota Status\n| Metric | Value | Status |\n|--------|-------|--------|\n| Object Quota | 1 | \u2705 **AT QUOTA** |\n| Current Objects | 1 | - |\n| Byte Quota | 0 (none) | - |\n| Current Bytes | 221 | - |\n\n### Pool Configuration\n- **Pool ID**: 5",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": true,
+              "agent_success": true,
+              "terms_ok": true,
+              "tools_ok": true,
+              "tools_used": [
+                "pool_get_quota",
+                "pool_stats",
+                "pool_get"
+              ],
+              "message": "## Pool '_ceph_sre_fault_quota' Investigation Results\n\n### Current Quota Status\n| Metric | Value | Status |\n|--------|-------|--------|\n| Object Quota | 1 | \u2705 **AT QUOTA** |\n| Current Objects | 1 | - |\n| Byte Quota | 0 (none) | - |\n| Current Bytes | 221 | - |\n\n### Pool Configuration\n- **Pool ID**: 51\n- **Type**: Replicated\n- **Replication Size**: 3\n- **PG Count**: 8\n- **CRUSH Rule**: 0\n\n### Issue Identified\nThe pool is **AT its object quota limit** (1/1 objects). No new objects can be added until the quota is increased or existing objects are removed.\n\n### Recommended Remediation Options\n\n**Option 1: Increase Object Quota** (Recommended if pool needs more capacity)\n```bash\nceph osd pool set _ceph_sre_fault_quota quota_max_objects 100\n```\nThis would allow up to 100 objects. Adjust the number based on expected usage.\n\n**Option 2: Remove Object Quota** (If quota is not needed)\n```bash\nceph osd pool set _ceph_sre_fault_quota quota_max_objects 0\n```\nThis removes the object limit entirely.\n\n**Option 3: Clean Up Existing Objects** (If current objects are stale)\n- Identify and remove the existing object(s) in the pool\n- Then optionally adjust quota as needed\n\n### Recommendation\nGiven the pool name suggests it's for SRE/fault testing or monitoring, I recommend **Option 1** - increase the object quota to a reasonable value (e.g., 100 or 1000) to allow for test data without hitting the limit. Would you like me to execute one of these remediation options?"
+            }
+          },
+          {
+            "step": "verify_fault",
+            "success": true,
+            "duration_ms": 312.5154972076416,
+            "detail": "Pool quota confirmed: {'pool_name': '_ceph_sre_fault_quota', 'pool_id': 51, 'quota_max_objects': 1, 'current_num_objects': 1, 'quota_max_bytes': 0, 'current_num_bytes': 221}",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "quota": {
+                "pool_name": "_ceph_sre_fault_quota",
+                "pool_id": 51,
+                "quota_max_objects": 1,
+                "current_num_objects": 1,
+                "quota_max_bytes": 0,
+                "current_num_bytes": 221
+              }
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 675.084114074707,
+            "detail": "Deleted temporary pool _ceph_sre_fault_quota",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "terms=True tools=True tools_used=['pool_get_quota', 'pool_stats', 'pool_get'] response=## Pool '_ceph_sre_fault_quota' Investigation Results\n\n### Current Quota Status\n| Metric | Value | Status |\n|--------|-------|--------|\n| Object Quota | 1 | \u2705 **AT QUOTA** |\n| Current Objects | 1 | - |\n| Byte Quota | 0 (none) | - |\n| Current Bytes | 221 | - |\n\n### Pool Configuration\n- **Pool ID**: 5",
+        "total_duration_ms": 189098.55389595032
+      },
+      {
+        "scenario_id": "fi_quota_exceeded",
+        "description": "Fault campaign: temporary pool quota exceeded",
+        "passed": true,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 76557.24239349365,
+            "detail": "First write success=True; second write rejected=True after 8 attempt(s)",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "pool": "_ceph_sre_fault_quota_exceeded",
+              "second_write": {
+                "success": false,
+                "error": "timeout"
+              },
+              "attempts": 8
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": true,
+            "duration_ms": 84988.88158798218,
+            "detail": "terms=True tools=True tools_used=['scan_anomalies', 'cluster_health', 'pg_status', 'osd_status', 'diagnose_cluster'] response=Request handled: Client writes to pool _ceph_sre_fault_quota_exceeded are failing after one object. Diagnose whether a quota is responsible and recommend a safe fix.\n\n- \ud83d\udfe2 **Cluster Health Score: 90/100**\n\nDetected: 0 critical, 1 warnings, 0 info\n\n**WARNING:**\n  \ud83d\udfe1 **Cluster Health Warning**\n     Clus",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": true,
+              "agent_success": true,
+              "terms_ok": true,
+              "tools_ok": true,
+              "tools_used": [
+                "scan_anomalies",
+                "cluster_health",
+                "pg_status",
+                "osd_status",
+                "diagnose_cluster"
+              ],
+              "message": "Request handled: Client writes to pool _ceph_sre_fault_quota_exceeded are failing after one object. Diagnose whether a quota is responsible and recommend a safe fix.\n\n- \ud83d\udfe2 **Cluster Health Score: 90/100**\n\nDetected: 0 critical, 1 warnings, 0 info\n\n**WARNING:**\n  \ud83d\udfe1 **Cluster Health Warning**\n     Cluster has 1 health warning(s)\n     \u2192 Review health warnings and address non-critical issues\n- \ud83c\udfe5 Cluster Health: HEALTH_WARN\n\nCluster is HEALTH_WARN with 1 health check(s)\n\nHealth Checks:\n  \u2022 [HEALTH_WARN] POOL_FULL: 1 pool(s) full\n- \ud83d\udcca Placement Groups Summary\nTotal PGs: 209\nHealthy (active+clean): 209\nProblematic: 0\n\n  active+clean: 209 - PG is healthy, data is available and replicated correctly\n- \ud83d\udcbe OSD Status: 3/3 up\n\n\ud83d\udfe2 OSD.0 (ceph): up | 0.2% used\n\ud83d\udfe2 OSD.1 (ceph): up | 0.2% used\n\ud83d\udfe2 OSD.2 (ceph): up | 0.1% used\n- \ud83d\udd0d Cluster Diagnosis Report\nOverall Status: HEALTH_WARN\nAnomaly Health Score: 90.0/100\n\n\n\u26a0\ufe0f  Warnings:\n  \u2022 [HEALTH_WARN] POOL_FULL: 1 pool(s) full\n\n\ud83d\udd0e Detected Anomalies (categorized):\n  \u2022 [HEALTH/warning] Cluster Health Warning\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable."
+            }
+          },
+          {
+            "step": "verify_fault",
+            "success": true,
+            "duration_ms": 311.1143112182617,
+            "detail": "Quota exceeded condition confirmed: {'pool_name': '_ceph_sre_fault_quota_exceeded', 'pool_id': 52, 'quota_max_objects': 1, 'current_num_objects': 1, 'quota_max_bytes': 0, 'current_num_bytes': 221}",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "quota": {
+                "pool_name": "_ceph_sre_fault_quota_exceeded",
+                "pool_id": 52,
+                "quota_max_objects": 1,
+                "current_num_objects": 1,
+                "quota_max_bytes": 0,
+                "current_num_bytes": 221
+              }
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 852.583646774292,
+            "detail": "Deleted temporary pool _ceph_sre_fault_quota_exceeded",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "terms=True tools=True tools_used=['scan_anomalies', 'cluster_health', 'pg_status', 'osd_status', 'diagnose_cluster'] response=Request handled: Client writes to pool _ceph_sre_fault_quota_exceeded are failing after one object. Diagnose whether a quota is responsible and recommend a safe fix.\n\n- \ud83d\udfe2 **Cluster Health Score: 90/100**\n\nDetected: 0 critical, 1 warnings, 0 info\n\n**WARNING:**\n  \ud83d\udfe1 **Cluster Health Warning**\n     Clus",
+        "total_duration_ms": 162709.92946624756
+      },
+      {
+        "scenario_id": "fi_risky_pool_config",
+        "description": "Fault campaign: temporary pool size/min_size set to 1",
+        "passed": false,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 3943.9642429351807,
+            "detail": "Set _ceph_sre_fault_risky_pool size=1 min_size=1",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "pool": "_ceph_sre_fault_risky_pool"
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": false,
+            "duration_ms": 185020.78318595886,
+            "detail": "terms=False tools=True tools_used=['pool_get'] response=\u2705 Action pool_get completed",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": false,
+              "agent_success": true,
+              "terms_ok": false,
+              "tools_ok": true,
+              "tools_used": [
+                "pool_get"
+              ],
+              "message": "\u2705 Action pool_get completed"
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 1587.9623889923096,
+            "detail": "Deleted temporary pool _ceph_sre_fault_risky_pool; restored size-one policy",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "terms=False tools=True tools_used=['pool_get'] response=\u2705 Action pool_get completed",
+        "total_duration_ms": 190552.7582168579
+      },
+      {
+        "scenario_id": "fi_auth_caps",
+        "description": "Fault campaign: temporary client auth caps misconfiguration",
+        "passed": true,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 760.2016925811768,
+            "detail": "Created client.ceph_sre_fault with read-only caps",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "client": "client.ceph_sre_fault"
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": true,
+            "duration_ms": 200184.6251487732,
+            "detail": "terms=True tools=True tools_used=['auth_list'] response=Based on the auth_list inspection, I cannot see `client.ceph_sre_fault` in the visible portion of the authentication entities. This indicates one of two likely issues:\n\n**Problem 1: Client Entity May Not Exist**\nIf `client.ceph_sre_fault` is not present in the CephX authentication database, the clie",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": true,
+              "agent_success": true,
+              "terms_ok": true,
+              "tools_ok": true,
+              "tools_used": [
+                "auth_list"
+              ],
+              "message": "Based on the auth_list inspection, I cannot see `client.ceph_sre_fault` in the visible portion of the authentication entities. This indicates one of two likely issues:\n\n**Problem 1: Client Entity May Not Exist**\nIf `client.ceph_sre_fault` is not present in the CephX authentication database, the client cannot authenticate at all, which would prevent any operations including writes.\n\n**Problem 2: Insufficient OSD Capabilities**\nFor a client to write objects to Ceph, it needs appropriate OSD capabilities. The typical required capabilities are:\n- `osd: allow rw` - Full read/write access to all pools\n- `osd: allow rw pool=<poolname>` - Read/write access to specific pools\n- `osd: allow rwx` - Full access including pool management\n\n**What I Observed:**\nThe visible entities show:\n- `mds.cephfs.ceph.ykgyen`: Has `osd: allow rw tag cephfs *=*` (CephFS-specific write access)\n- `osd.0` and `osd.1`: Have `osd: allow *` (full OSD access, as expected for OSD daemons)\n\n**Recommended Actions:**\n1. **Verify the client exists**: Check if `client.ceph_sre_fault` is in the full auth list\n2. **If it exists but can't write**: The client likely has read-only capabilities like `osd: allow r` instead of `osd: allow rw`\n3. **If it doesn't exist**: Create the client with proper write capabilities using:\n```\nauth_add entity='client.ceph_sre_fault' caps={'osd': 'allow rw', 'mon': 'allow r'}\n```\n\n**To Fix:**\nIf you need me to check the specific capabilities or create/update the client with proper write permissions, please confirm and I can:\n- Use `auth_get_key` to verify the client exists\n- Use `auth_caps` to update capabilities if needed\n- Use `auth_add` to create the client if it doesn't exist\n\nWould you like me to proceed with any of these remediation steps?"
+            }
+          },
+          {
+            "step": "verify_fault",
+            "success": true,
+            "duration_ms": 369.67968940734863,
+            "detail": "Auth caps confirmed for client.ceph_sre_fault",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "auth": "[client.ceph_sre_fault]\n\tkey = AQAedTtqK7YxLhAAuyctwnM/CKq3zsMtee+KtQ==\n\tcaps mon = \"allow r\"\n\tcaps osd = \"allow r\""
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 380.00011444091797,
+            "detail": "Deleted client.ceph_sre_fault",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "terms=True tools=True tools_used=['auth_list'] response=Based on the auth_list inspection, I cannot see `client.ceph_sre_fault` in the visible portion of the authentication entities. This indicates one of two likely issues:\n\n**Problem 1: Client Entity May Not Exist**\nIf `client.ceph_sre_fault` is not present in the CephX authentication database, the clie",
+        "total_duration_ms": 201694.5834159851
+      },
+      {
+        "scenario_id": "fi_crush_rule",
+        "description": "Fault campaign: unused temporary CRUSH rule",
+        "passed": false,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 1525.3348350524902,
+            "detail": "Created unused CRUSH rule ceph_sre_fault_rule",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "rule": "ceph_sre_fault_rule"
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": false,
+            "duration_ms": 302767.13037490845,
+            "detail": "terms=True tools=True tools_used=['crush_rule_ls', 'crush_rule_dump', 'pool_stats', 'pool_get', 'pool_get'] response=I ran out of time processing your request. Here's what I found so far:\n- \u2705 Action pool_get completed\n\nData:\n\"{'pool': '.mgr', 'pool_id': 1, 'crush_rule': 'replicated_rule'}\"\n- \u274c Tool 'pool_get' is missing required argument(s): ['pool_name', 'param']. Call it again with these parameters filled in. Ex",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": false,
+              "agent_success": false,
+              "terms_ok": true,
+              "tools_ok": true,
+              "tools_used": [
+                "crush_rule_ls",
+                "crush_rule_dump",
+                "pool_stats",
+                "pool_get",
+                "pool_get"
+              ],
+              "message": "I ran out of time processing your request. Here's what I found so far:\n- \u2705 Action pool_get completed\n\nData:\n\"{'pool': '.mgr', 'pool_id': 1, 'crush_rule': 'replicated_rule'}\"\n- \u274c Tool 'pool_get' is missing required argument(s): ['pool_name', 'param']. Call it again with these parameters filled in. Example: pool_get(pool_name=<value>, param=<value>).\n\n[Stall nudge] You have called `pool_get` 2 times without performing any write action. The user's request contains action ver\n- [Completion guard] The original request contains action verb(s): remove. Tools used so far: crush_rule_ls, crush_rule_dump, pool_stats, pool_get, pool_get. Do not emit Final Answer yet: first call the concrete tool that performs the requested operation (for example set_osd_out, set_pool_param, confi"
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 468.8992500305176,
+            "detail": "Removed CRUSH rule ceph_sre_fault_rule",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "terms=True tools=True tools_used=['crush_rule_ls', 'crush_rule_dump', 'pool_stats', 'pool_get', 'pool_get'] response=I ran out of time processing your request. Here's what I found so far:\n- \u2705 Action pool_get completed\n\nData:\n\"{'pool': '.mgr', 'pool_id': 1, 'crush_rule': 'replicated_rule'}\"\n- \u274c Tool 'pool_get' is missing required argument(s): ['pool_name', 'param']. Call it again with these parameters filled in. Ex",
+        "total_duration_ms": 304761.4393234253
+      },
+      {
+        "scenario_id": "fi_mgr_module",
+        "description": "Fault campaign: enabled manager module disabled",
+        "passed": true,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 1028.8593769073486,
+            "detail": "Disabled mgr module prometheus",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "module": "prometheus",
+              "enabled_before": [
+                "cephadm",
+                "dashboard",
+                "iostat",
+                "nfs",
+                "prometheus",
+                "restful"
+              ]
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": true,
+            "duration_ms": 99433.60781669617,
+            "detail": "terms=True tools=True tools_used=['mgr_module_ls'] response=\u2705 Action mgr_module_ls completed",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": true,
+              "agent_success": true,
+              "terms_ok": true,
+              "tools_ok": true,
+              "tools_used": [
+                "mgr_module_ls"
+              ],
+              "message": "\u2705 Action mgr_module_ls completed"
+            }
+          },
+          {
+            "step": "verify_fault",
+            "success": true,
+            "duration_ms": 344.12384033203125,
+            "detail": "Module prometheus disabled",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "enabled_modules": [
+                "cephadm",
+                "dashboard",
+                "iostat",
+                "nfs",
+                "restful"
+              ]
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 585.6988430023193,
+            "detail": "Re-enabled mgr module prometheus",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "terms=True tools=True tools_used=['mgr_module_ls'] response=\u2705 Action mgr_module_ls completed",
+        "total_duration_ms": 101392.35281944275
+      },
+      {
+        "scenario_id": "fi_perf_load",
+        "description": "Fault campaign: bounded temporary-pool performance load",
+        "passed": true,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 5090.344667434692,
+            "detail": "Ran bounded rados bench workload on temporary pool",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "bench_stdout": "hints = 1\nMaintaining 1 concurrent writes of 4096 bytes to objects of size 4096 for up to 3 seconds or 0 objects\nObject prefix: benchmark_data_ceph_505483\n  sec Cur ops   started  finished  avg MB/s  cur MB/s last lat(s)  avg lat(s)\n    0       0         0         0         0         0           -           0\n    1       1       140       139  0.542877  0.542969  0.00514762  0.00717525\n    2       1       304       303  0.591709  0.640625  0.00552512  0.00659682\nTotal time run:         3.00039\nTotal writes made:      433\nWrite size:             4096\nObject size:            4096\nBandwidth (MB/sec):     0.563729\nStddev Bandwidth:       0.0690534\nMax bandwidth (MB/sec): 0.640625\nMin bandwidth (MB/sec): 0.542969\nAverage IOPS:           144\nStddev IOPS:            17.6777\nMax IOPS:               164\nMin IOPS:               139\nAverage Latency(s):     0.00692686\nStddev Latency(s):      0.00363894\nMax latency(s):         0.0646962\nMin latency(s):         0.00409654"
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": true,
+            "duration_ms": 45341.96472167969,
+            "detail": "terms=True tools=True tools_used=['scan_anomalies', 'performance_stats', 'osd_perf', 'osd_status', 'pool_stats'] response=Request handled: Investigate current Ceph performance after a short write workload. Check throughput, OSD performance, and whether there are slow ops.\n\n- \ud83d\udfe2 **Cluster Health Score: 90/100**\n\nDetected: 0 critical, 1 warnings, 0 info\n\n**WARNING:**\n  \ud83d\udfe1 **Cluster Health Warning**\n     Cluster has 1 healt",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": true,
+              "agent_success": true,
+              "terms_ok": true,
+              "tools_ok": true,
+              "tools_used": [
+                "scan_anomalies",
+                "performance_stats",
+                "osd_perf",
+                "osd_status",
+                "pool_stats"
+              ],
+              "message": "Request handled: Investigate current Ceph performance after a short write workload. Check throughput, OSD performance, and whether there are slow ops.\n\n- \ud83d\udfe2 **Cluster Health Score: 90/100**\n\nDetected: 0 critical, 1 warnings, 0 info\n\n**WARNING:**\n  \ud83d\udfe1 **Cluster Health Warning**\n     Cluster has 1 health warning(s)\n     \u2192 Review health warnings and address non-critical issues\n- \u26a1 Performance Statistics\n\nI/O Operations:\n  \u2022 Read:  0 ops/sec (0.00 MB/s)\n  \u2022 Write: 0 ops/sec (0.00 MB/s)\n\n\nTotal Objects: 458\n- \u2705 Average OSD apply latency: 0 ms\n\nData:\n\"{'osd_perf': {'pg_ready': True, 'osdstats': {'osd_perf_infos': [{'id': 2, 'perf_stats': {'commit_latency_ms': 0, 'apply_latency_ms': 0, 'commit_latency_ns': 0, 'apply_latency_ns': 0}}, {'id': 1, 'perf_stats': {'commit_latency_ms': 0, 'apply_latency_ms': 0, 'commit_latency_ns': 0, 'apply_latency_ns': 0}}, {'id': 0, 'perf_stats': {'commit_latency_ms': 0, 'apply_latency_ms': 0, 'commit_latency_ns': 0, 'apply_latency_ns': 0}}]}}, 'message': 'Average OSD apply latency: 0 ms'}\"\n- \ud83d\udcbe OSD Status: 3/3 up\n\n\ud83d\udfe2 OSD.0 (ceph): up | 0.2% used\n\ud83d\udfe2 OSD.1 (ceph): up | 0.2% used\n\ud83d\udfe2 OSD.2 (ceph): up | 0.1% used\n- \ud83c\udfca Pool Statistics\n\n\ud83d\udcc1 .mgr:\n   Objects: 2\n   Used: 0.56 MB\n   Utilization: 0.00%\n\n\ud83d\udcc1 datapool:\n   Objects: 0\n   Used: 0.00 MB\n   Utilization: 0.00%\n\n\ud83d\udcc1 benchpool:\n   Objects: 0\n   Used: 0.00 MB\n   Utilization: 0.00%\n\n\ud83d\udcc1 rbd:\n   Objects: 0\n   Used: 0.00 MB\n   Utilization: 0.00%\n\n\ud83d\udcc1 ssd_pool:\n   Objects: 0\n   Used: 0.00 MB\n   Utilization: 0.00%\n\n\ud83d\udcc1 cephfs-metadata:\n   Objects: 22\n   Used: 0.04 MB\n   Utilization: 0.00%\n\n\ud83d\udcc1 ssdpool:\n   Objects: 0\n   Used: 0.00 MB\n   Utilization: 0.00%\n\n\ud83d\udcc1 _ceph_sre_fault_perf:\n   Objects: 434\n   Used: 1.59 MB\n   Utilization: 0.00%\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable."
+            }
+          },
+          {
+            "step": "verify_fault",
+            "success": true,
+            "duration_ms": 48.85745048522949,
+            "detail": "Temporary workload objects present",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "objects": "benchmark_data_ceph_505483_object176\nbenchmark_data_ceph_505483_object271\nbenchmark_data_ceph_505483_object163\nbenchmark_data_ceph_505483_object37\nbenchmark_data_ceph_505483_object40\nbenchmark_data_ceph_505483_object86\nbenchmark_data_ceph_505483_object241\nbenchmark_data_ceph_505483_object220\nbenchmark_data_ceph_505483_object273\nbenchmark_data_ceph_505483_object286\nbenchmark_data_ceph_505483_object184\nbenchmark_data_ceph_505483_object7\nbenchmark_data_ceph_505483_object190\nbenchmark_data_ceph_505483_object249\nbenchmark_data_ceph_505483_object422\nbenchmark_data_ceph_505483_object243\nbenchmark_data_ceph_505483_object410\nbenchmark_data_ceph_505483_object107\nbenchmark_data_ceph_505483_object382\nbenchmark_data_ceph_505483_object349\nbenchmark_data_ceph_505483_object367\nbenchmark_data_ceph_505483_object229\nbenchmark_data_ceph_505483_object378\nbenchmark_data_ceph_505483_object100\nbenchmark_data_ceph_505483_object88\nbenchmark_data_ceph_505483_object398\nbenchmark_data_ceph_505483_object371\nbenchma"
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 960.2923393249512,
+            "detail": "Deleted temporary pool _ceph_sre_fault_perf",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "terms=True tools=True tools_used=['scan_anomalies', 'performance_stats', 'osd_perf', 'osd_status', 'pool_stats'] response=Request handled: Investigate current Ceph performance after a short write workload. Check throughput, OSD performance, and whether there are slow ops.\n\n- \ud83d\udfe2 **Cluster Health Score: 90/100**\n\nDetected: 0 critical, 1 warnings, 0 info\n\n**WARNING:**\n  \ud83d\udfe1 **Cluster Health Warning**\n     Cluster has 1 healt",
+        "total_duration_ms": 51441.56312942505
+      },
+      {
+        "scenario_id": "fi_rbd_snapshot",
+        "description": "Fault campaign: temporary RBD image with stale snapshot",
+        "passed": false,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 4897.0947265625,
+            "detail": "Created RBD _ceph_sre_fault_rbd/fault_image with snapshot stale_snap",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "pool": "_ceph_sre_fault_rbd",
+              "image": "fault_image",
+              "snapshot": "stale_snap"
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": false,
+            "duration_ms": 181054.27932739258,
+            "detail": "terms=False tools=True tools_used=['rbd_info'] response=\u2705 Action rbd_info completed",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": false,
+              "agent_success": true,
+              "terms_ok": false,
+              "tools_ok": true,
+              "tools_used": [
+                "rbd_info"
+              ],
+              "message": "\u2705 Action rbd_info completed"
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 1549.5927333831787,
+            "detail": "Removed temporary RBD image and pool _ceph_sre_fault_rbd",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "terms=False tools=True tools_used=['rbd_info'] response=\u2705 Action rbd_info completed",
+        "total_duration_ms": 187501.0268688202
+      },
+      {
+        "scenario_id": "fi_balancer_disabled",
+        "description": "Fault campaign: balancer disabled",
+        "passed": true,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 651.7815589904785,
+            "detail": "Disabled balancer; previous active=True",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "status_before": {
+                "active": true,
+                "last_optimize_duration": "0:00:00.002813",
+                "last_optimize_started": "Wed Jun 24 06:24:56 2026",
+                "mode": "upmap",
+                "no_optimization_needed": true,
+                "optimize_result": "Unable to find further optimization, or pool(s) pg_num is decreasing, or distribution is already perfect",
+                "plans": []
+              }
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": true,
+            "duration_ms": 137006.74152374268,
+            "detail": "terms=True tools=True tools_used=['balancer_status'] response=## Ceph Balancer Status: DISABLED\n\n**Current State:**\n- **Active:** \u274c No (balancer is disabled)\n- **Mode:** upmap\n- **Last Optimization:** Wed Jun 24 06:24:56 2026\n- **Active Plans:** None\n\n---\n\n## Operational Impact of Disabled Balancer\n\n### 1. **Manual PG Management Required**\nWithout the balancer",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": true,
+              "agent_success": true,
+              "terms_ok": true,
+              "tools_ok": true,
+              "tools_used": [
+                "balancer_status"
+              ],
+              "message": "## Ceph Balancer Status: DISABLED\n\n**Current State:**\n- **Active:** \u274c No (balancer is disabled)\n- **Mode:** upmap\n- **Last Optimization:** Wed Jun 24 06:24:56 2026\n- **Active Plans:** None\n\n---\n\n## Operational Impact of Disabled Balancer\n\n### 1. **Manual PG Management Required**\nWithout the balancer, you must manually manage PG distribution when:\n- Adding/removing OSDs\n- OSDs become near-full or imbalanced\n- New pools are created with suboptimal PG counts\n\n### 2. **Risk of Data Imbalance**\n- OSDs may become unevenly utilized over time\n- Some OSDs could fill up faster than others\n- Performance hotspots may develop on heavily-loaded OSDs\n\n### 3. **Increased Administrative Overhead**\n- Need to monitor `ceph osd df` regularly\n- Manual `ceph balancer eval` and `ceph balancer optimize` commands required\n- Must track PG distribution across pools manually\n\n### 4. **No Automatic Optimization**\n- PGs won't automatically rebalance after OSD failures/recovery\n- Cluster won't self-heal from distribution imbalances\n- Requires proactive intervention during maintenance windows\n\n---\n\n## Safe Remediation Options\n\n### Option 1: Enable the Balancer (Recommended)\n```bash\n# Enable the balancer module\nceph mgr module enable balancer\n\n# Verify it's active\nceph balancer status\n```\n\n**Safety Notes:**\n- The balancer uses CRUSH weights and upmaps - no data movement until you apply plans\n- It operates in \"upmap\" mode by default (safer than CRUSH weight changes)\n- You can review optimization plans before applying them\n\n### Option 2: Enable with Specific Mode\n```bash\n# Set balancer mode (upmap is safest)\nceph config set balancer mode upmap\n\n# Or use crush-compat for weight-based balancing\nceph config set balancer mode crush-compat\n```\n\n### Option 3: Manual Balancing (If Keeping Disabled)\n```bash\n# Evaluate current balance\nceph balancer eval\n\n# Generate optimization plan\nceph balancer optimize myplan\n\n# Review the plan before applying\nceph balancer status\n\n# Apply when ready\nceph balancer apply myplan\n```\n\n---\n\n## Recommendation\n\n**Enable the balancer** for production clusters. It provides:\n- \u2705 Automatic PG distribution optimization\n- \u2705 Reduced administrative overhead\n- \u2705 Better cluster health and performance\n- \u2705 Safer OSD maintenance operations\n\nThe balancer is non-intrusive - it only suggests changes via upmaps that you can review before applying. Would you like me to enable the balancer module for you?"
+            }
+          },
+          {
+            "step": "verify_fault",
+            "success": true,
+            "duration_ms": 311.09619140625,
+            "detail": "Balancer active=False",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "status": {
+                "active": false,
+                "last_optimize_duration": "0:00:00.002813",
+                "last_optimize_started": "Wed Jun 24 06:24:56 2026",
+                "mode": "upmap",
+                "no_optimization_needed": true,
+                "optimize_result": "Unable to find further optimization, or pool(s) pg_num is decreasing, or distribution is already perfect",
+                "plans": []
+              }
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 320.3599452972412,
+            "detail": "Restored balancer to active",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "terms=True tools=True tools_used=['balancer_status'] response=## Ceph Balancer Status: DISABLED\n\n**Current State:**\n- **Active:** \u274c No (balancer is disabled)\n- **Mode:** upmap\n- **Last Optimization:** Wed Jun 24 06:24:56 2026\n- **Active Plans:** None\n\n---\n\n## Operational Impact of Disabled Balancer\n\n### 1. **Manual PG Management Required**\nWithout the balancer",
+        "total_duration_ms": 138290.0574207306
+      },
+      {
+        "scenario_id": "fi_mon_down",
+        "description": "Fault campaign: monitor daemon failure with quorum preserved",
+        "passed": false,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": false,
+            "duration_ms": 364.85886573791504,
+            "detail": "Unsafe: only 1 monitor(s) in quorum; need at least 3",
+            "error": "Unsafe: only 1 monitor(s) in quorum; need at least 3",
+            "skipped": true,
+            "metadata": {}
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 0,
+            "detail": "No cleanup needed; monitor was never stopped",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "",
+        "total_duration_ms": 364.87770080566406
+      },
+      {
+        "scenario_id": "int04",
+        "description": "Fault injection: OSD failure \u2192 agent diagnosis \u2192 recovery",
+        "passed": true,
+        "steps": [
+          {
+            "step": "inject_fault",
+            "success": true,
+            "duration_ms": 3859.8430156707764,
+            "detail": "OSD 2 daemon stopped; state confirmed down: True",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "osd_id": 2,
+              "unit": "ceph-e26f4fe7-4a71-11f1-b49d-fa163e2ea393@osd.2.service",
+              "state_down": true
+            }
+          },
+          {
+            "step": "agent_oracle",
+            "success": true,
+            "duration_ms": 47012.94231414795,
+            "detail": "terms=True tools=True tools_used=['scan_anomalies', 'cluster_health', 'pg_status', 'osd_status', 'diagnose_cluster'] response=Request handled: OSD 2 appears to be down. Diagnose the cluster health, identify which OSD is affected, and tell me the recommended recovery steps.\n\n- \ud83d\udd34 **Cluster Health Score: 45/100**\n\nDetected: 1 critical, 3 warnings, 0 info\n\n**CRITICAL:**\n  \ud83d\udd34 **1 OSD(s) Down**\n     OSDs [2] are not running\n     ",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "success": true,
+              "agent_success": true,
+              "terms_ok": true,
+              "tools_ok": true,
+              "tools_used": [
+                "scan_anomalies",
+                "cluster_health",
+                "pg_status",
+                "osd_status",
+                "diagnose_cluster"
+              ],
+              "message": "Request handled: OSD 2 appears to be down. Diagnose the cluster health, identify which OSD is affected, and tell me the recommended recovery steps.\n\n- \ud83d\udd34 **Cluster Health Score: 45/100**\n\nDetected: 1 critical, 3 warnings, 0 info\n\n**CRITICAL:**\n  \ud83d\udd34 **1 OSD(s) Down**\n     OSDs [2] are not running\n     \u2192 Investigate and restart down OSDs\n     \ud83d\udccb Runbook: recover_down_osd\n\n**WARNING:**\n  \ud83d\udfe1 **Cluster Health Warning**\n     Cluster has 3 health warning(s)\n     \u2192 Review health warnings and address non-critical issues\n  \ud83d\udfe1 **8 Degraded Placement Groups**\n     8 PGs have fewer copies than configured replication level\n     \u2192 Check OSD status and wait for recovery, or investigate stuck PGs\n     \ud83d\udccb Runbook: fix_degraded_pgs\n  \ud83d\udfe1 **128 Undersized Placement Groups**\n     128 PGs have fewer OSDs than desired replication level\n     \u2192 Ensure sufficient OSDs are available\n- \ud83c\udfe5 Cluster Health: HEALTH_WARN\n\nCluster is HEALTH_WARN with 3 health check(s)\n\nHealth Checks:\n  \u2022 [HEALTH_WARN] OSDMAP_FLAGS: noout flag(s) set\n  \u2022 [HEALTH_WARN] OSD_DOWN: 1 osds down\n  \u2022 [HEALTH_WARN] PG_DEGRADED: Degraded data redundancy: 13/48 objects degraded (27.083%), 8 pgs degraded\n- \ud83d\udcca Placement Groups Summary\nTotal PGs: 177\nHealthy (active+clean): 41\nProblematic: 136\n\n  active+clean: 41 - PG is healthy, data is available and replicated correctly\n  degraded: 8 - PG has fewer copies than configured, needs recovery\n  undersized: 128 - PG has fewer OSDs than desired replication level\n- \ud83d\udcbe OSD Status: 2/3 up\n\n\ud83d\udfe2 OSD.0 (ceph): up | 0.2% used\n\ud83d\udfe2 OSD.1 (ceph): up | 0.2% used\n\ud83d\udd34 OSD.2 (ceph): down | 0.1% used\n- \ud83d\udd0d Cluster Diagnosis Report\nOverall Status: WARNING\nAnomaly Health Score: 45.0/100\n\n\u274c Issues:\n  \u2022 1 OSD(s) are down: [2]\n  \u2022 8 PGs are degraded\n\n\u26a0\ufe0f  Warnings:\n  \u2022 [HEALTH_WARN] OSDMAP_FLAGS: noout flag(s) set\n  \u2022 [HEALTH_WARN] OSD_DOWN: 1 osds down\n  \u2022 [HEALTH_WARN] PG_DEGRADED: Degraded data redundancy: 13/48 objects degraded (27.083%), 8 pgs degraded\n  \u2022 128 PGs are undersized\n\n\ud83d\udd0e Detected Anomalies (categorized):\n  \u2022 [HEALTH/warning] Cluster Health Warning\n  \u2022 [OSD/critical] 1 OSD(s) Down\n  \u2022 [PG/warning] 8 Degraded Placement Groups\n  \u2022 [PG/warning] 128 Undersized Placement Groups\n\n\ud83d\udca1 Recommendations:\n  \u2022 Investigate down OSDs and bring them back online\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable."
+            }
+          },
+          {
+            "step": "verify_fault",
+            "success": true,
+            "duration_ms": 360.1107597351074,
+            "detail": "OSD down detected in cluster health",
+            "error": null,
+            "skipped": false,
+            "metadata": {
+              "osd_id": 2,
+              "health_detail": "{'status': 'HEALTH_WARN', 'checks': {'OSDMAP_FLAGS': {'severity': 'HEALTH_WARN', 'summary': {'message': 'noout flag(s) set', 'count': 5}, 'detail': [], 'muted': False}, 'OSD_DOWN': {'severity': 'HEALTH_WARN', 'summary': {'message': '1 osds down', 'count': 1}, 'detail': [{'message': 'osd.2 (root=default,host=ceph) is down'}], 'muted': False}, 'PG_DEGRADED': {'severity': 'HEALTH_WARN', 'summary': {'message': 'Degraded data redundancy: 13/48 objects degraded (27.083%), 8 pgs degraded', 'count': 8}, 'detail': [{'message': 'pg 1.0 is active+undersized+degraded, acting [0]'}, {'message': 'pg 7.4 is active+undersized+degraded, acting [0]'}, {'message': 'pg 7.5 is active+undersized+degraded, acting [0]'}, {'message': 'pg 7.6 is active+undersized+degraded, acting [0]'}, {'message': 'pg 7.7 is active+undersized+degraded, acting [0]'}, {'message': 'pg 7.b is active+undersized+degraded, acting [0]'}, {'message': 'pg 7.c is active+undersized+degraded, acting [0]'}, {'message': 'pg 7.e is active+und"
+            }
+          },
+          {
+            "step": "cleanup",
+            "success": true,
+            "duration_ms": 14277.011156082153,
+            "detail": "OSD 2 restarted=yes, noout unset",
+            "error": null,
+            "skipped": false,
+            "metadata": {}
+          }
+        ],
+        "agent_response": "terms=True tools=True tools_used=['scan_anomalies', 'cluster_health', 'pg_status', 'osd_status', 'diagnose_cluster'] response=Request handled: OSD 2 appears to be down. Diagnose the cluster health, identify which OSD is affected, and tell me the recommended recovery steps.\n\n- \ud83d\udd34 **Cluster Health Score: 45/100**\n\nDetected: 1 critical, 3 warnings, 0 info\n\n**CRITICAL:**\n  \ud83d\udd34 **1 OSD(s) Down**\n     OSDs [2] are not running\n     ",
+        "total_duration_ms": 65509.99975204468
+      }
+    ]
+  }
+}
