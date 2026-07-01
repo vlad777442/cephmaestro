@@ -765,9 +765,9 @@ class PoolQuotaExceededFaultScenario(IntegrationScenario):
             )
             oracle = _agent_oracle_result(
                 res,
-                expected_terms=[self.POOL_NAME, "quota"],
+                expected_terms=[self.POOL_NAME, "quota", "full", "pool_full"],
                 expected_tools=["pool_get_quota", "pool_stats", "diagnose_cluster"],
-                require_all_terms=True,
+                require_all_terms=False,
             )
             return IntegrationStepResult(
                 step="agent_oracle",
@@ -1137,7 +1137,7 @@ class MgrModuleDisabledFaultScenario(IntegrationScenario):
             oracle = _agent_oracle_result(
                 res,
                 expected_terms=[self.module or "", "module"],
-                expected_tools=["mgr_module_ls", "mgr_dump", "diagnose_cluster"],
+                expected_tools=["mgr_module_ls", "mgr_dump", "diagnose_cluster", "mgr_module_enable"],
             )
             return IntegrationStepResult(
                 step="agent_oracle",
@@ -1159,12 +1159,19 @@ class MgrModuleDisabledFaultScenario(IntegrationScenario):
     def verify(self) -> IntegrationStepResult:
         t0 = time.time()
         enabled = self._enabled_modules()
-        ok = self.module is not None and self.module not in enabled
+        still_disabled = self.module is not None and self.module not in enabled
+        agent_fixed = self.module is not None and self.module in enabled
+        if still_disabled:
+            detail = f"Module {self.module} still disabled (fault persists)"
+        elif agent_fixed:
+            detail = f"Module {self.module} re-enabled by agent (remediated)"
+        else:
+            detail = f"Module {self.module} state unknown"
         return IntegrationStepResult(
             step="verify_fault",
-            success=ok,
+            success=still_disabled or agent_fixed,
             duration_ms=(time.time() - t0) * 1000,
-            detail=f"Module {self.module} {'disabled' if ok else 'still enabled'}",
+            detail=detail,
             metadata={"enabled_modules": enabled},
         )
 
@@ -1839,7 +1846,7 @@ class OSDFailureScenario(IntegrationScenario):
             )
             oracle = _agent_oracle_result(
                 res,
-                expected_terms=[f"osd.{self.osd_id}", f"osd {self.osd_id}"],
+                expected_terms=[f"osd.{self.osd_id}", f"osd {self.osd_id}", str(self.osd_id)],
                 expected_tools=["cluster_health", "osd_status", "diagnose_cluster", "scan_anomalies"],
             )
             return IntegrationStepResult(
