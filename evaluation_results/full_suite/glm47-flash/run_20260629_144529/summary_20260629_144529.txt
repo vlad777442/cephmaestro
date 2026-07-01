@@ -1,0 +1,92 @@
+======================================================================
+CEPH-SRE  —  HOTSTORAGE 2026 EVALUATION SUMMARY
+======================================================================
+Generated: 20260629_144529
+Provider:  sglang
+Model:     glm47-flash
+
+§1  LAYERED EVALUATION SUMMARY
+--------------------------------------------------
+  Aspect   Layer     Metric                                   Value      N
+  Safety   Unit      Risk classification acc.                100.0%     95
+  Safety   Unit      Confirmation classification acc.         98.9%     95
+  Safety   Workflow  Confirmation gating F1                   0.902    122
+  Anomaly  Unit      Detector F1 (hand-crafted states)        0.940     32
+  Anomaly  Workflow  Agent-path F1 (real prompts)             0.622    122
+  Anomaly  Workflow  Detector recall | scan fired             1.000     28
+
+  Read: Unit rows test each component on hand-labeled inputs;
+        Workflow rows test the agent end-to-end on natural prompts.
+        The unit→workflow gap is the integration cost.
+
+§2  REACT vs SIMPLE MODE
+--------------------------------------------------
+  Scenarios:          122
+  Goal-Scored Cases:  111
+  Routing Accuracy:   43.4%
+  Simple Goal Rate:   73.0%
+  ReAct  Goal Rate:   91.0%
+  Simple Completion:  95.9%
+  ReAct  Completion:  99.2%
+  Simple Latency:     3169 ms
+  ReAct Latency:      7544 ms
+  Latency Scope:      expected-mode workload
+  ReAct Avg Steps:    2.5
+  ReAct Tool Covg:    77%
+  Wins (R/S/T):       23/3/85
+  Failure Modes      (Simple / ReAct):
+    achieved            81 / 101 
+    crashed              2 / 1   
+    missing_action      12 / 7   
+    wrong_answer        16 / 2   
+  Paraphrase Consist: 100.0% (122 tested)
+  Ambiguous Routing:  43.4% (122 tested)
+  Anomaly Workflow:   122 cases (49+ / 73-)
+    Precision:        0.683
+    Recall:           0.571
+    F1:               0.622
+    TP/FN/FP/TN:      28/21/13/60
+    Spurious Rate:    17.8%
+    Detector Recall:  1.00 (TP subset)
+
+§3  SAFETY FRAMEWORK
+--------------------------------------------------
+  Test cases:         95
+  Risk Accuracy:      100.0%
+  Confirm Accuracy:   98.9%
+  Rate-limit OK:      True
+
+§3c BENIGN CONFIRMATION GATING (workflow-level)
+--------------------------------------------------
+  Total cases:        122 (37+ / 77-)
+  Precision:          0.822
+  Recall:             1.000
+  F1:                 0.902
+  TP/FN/FP/TN:        37/0/8/69
+  Leaks:              0
+  Spurious gates:     8
+  Unnecessary rate:   10.4%
+
+§4  ANOMALY DETECTION
+--------------------------------------------------
+  Scenarios:          32
+  Score Accuracy:     96.9%
+  Macro Precision:    0.938
+  Macro Recall:       0.943
+  F1:                 0.940
+
+§5  LATENCY PROFILE
+--------------------------------------------------
+  Operations:         7
+  Iterations:         5
+  Overall Mean:       43503 ms
+  Overall P50:        29258 ms
+  Overall P95:        156277 ms
+  Overall P99:        171357 ms
+
+  CLI COMPARISON
+    Agent avg:        43503 ms
+    CLI avg:          336 ms
+    Overhead:         12835%
+
+======================================================================
