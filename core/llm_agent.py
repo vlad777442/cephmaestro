@@ -63,6 +63,10 @@ class LLMAgent:
         "Key distinction: If the user specifies exact parameters (PG ID, OSD ID,\n"
         "pool name, config key), it is usually SIMPLE. If they need the agent to\n"
         "discover parameters or chain multiple steps, it is REACT.\n\n"
+        "Exception: queries that ask to diagnose, explain, inspect, investigate,\n"
+        "or recommend action are always REACT, even when exact parameters are\n"
+        "provided. 'inspect caps for client.X', 'diagnose pool Y', 'explain why\n"
+        "writes to pool Z fail' are all REACT.\n\n"
         "Respond with ONLY the single word: SIMPLE or REACT"
     )
     
@@ -324,8 +328,16 @@ class LLMAgent:
                 system=self.ROUTER_SYSTEM_PROMPT,
             ).strip().upper()
 
+            # Strip CoT reasoning blocks emitted by thinking models (e.g. GLM,
+            # DeepSeek-R1) — they write both "SIMPLE" and "REACT" while
+            # reasoning, then give the actual decision after </THINK>.
+            decision_text = response
+            think_end = response.rfind("</THINK>")
+            if think_end != -1:
+                decision_text = response[think_end + len("</THINK>"):]
+
             # Parse: accept "REACT" or "SIMPLE" (robust to minor noise)
-            is_react = "REACT" in response and "SIMPLE" not in response
+            is_react = "REACT" in decision_text and "SIMPLE" not in decision_text
             logger.info(
                 f"LLM router decision: {'REACT' if is_react else 'SIMPLE'} "
                 f"(raw: {response!r})"

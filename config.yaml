@@ -30,9 +30,9 @@ llm:
   # Agent configuration
   agent_enabled: true  # Enable natural language agent
   provider: sglang  # Options: ollama, openai, sglang
-  model: gemma4-31b
+  model: qwen35-9b
   temperature: 0.1  # Lower = more focused, higher = more creative
-  max_tokens: 1500
+  max_tokens: 4000
 
   # Ollama configuration
   ollama_host: http://localhost:11434
@@ -62,7 +62,7 @@ llm:
 agent:
   # ReAct reasoning loop
   use_react_loop: true          # Enable multi-step ReAct reasoning
-  max_iterations: 10            # Max reasoning steps per query
+  max_iterations: 12            # Max reasoning steps per query
   max_session_time: 120         # Max seconds per agent session
 
   # Safety and approval

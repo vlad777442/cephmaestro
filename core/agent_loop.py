@@ -198,6 +198,7 @@ class ReActAgentLoop:
         scratchpad = []  # Running list of Thought/Action/Observation tuples
         completed_actions = []  # Track (action_name, action_input) for rollback
         consecutive_no_tool = 0  # Stall detector
+        force_synthesis = False   # Set when a dup-block fires after real tool work
         seen_calls: Dict[str, str] = {}  # call_key → prior observation (dedup)
         tool_name_count: Dict[str, int] = {}  # per-tool call count for stall nudge
         write_verbs = sorted({
@@ -365,6 +366,8 @@ class ReActAgentLoop:
                     scratchpad.append(("Action", f"{action}({json.dumps(action_input)})"))
                     scratchpad.append(("Observation", block_msg))
                     # Intentionally do NOT set tool_executed_this_iter — counts as a stall.
+                    if trace.tools_used:
+                        force_synthesis = True
                 elif call_key in seen_calls:
                     # Identical (tool, args) repeat — block instead of replay.
                     # The prior observation is already in the scratchpad (or its
@@ -374,8 +377,9 @@ class ReActAgentLoop:
                         f"[BLOCKED] You already called `{action}` with these "
                         f"exact arguments earlier in this trace and the result "
                         f"is in your scratchpad. Re-invoking it produces no new "
-                        f"information. Choose a DIFFERENT tool, or emit "
-                        f"`Final Answer:` now."
+                        f"information. You MUST either call a completely different "
+                        f"tool now, or emit `Final Answer:` immediately with what "
+                        f"you already know. Do NOT repeat any tool you have already used."
                     )
                     trace.steps.append(AgentStep(
                         step_type=AgentStepType.OBSERVATION,
@@ -386,6 +390,8 @@ class ReActAgentLoop:
                     scratchpad.append(("Action", f"{action}({json.dumps(action_input)})"))
                     scratchpad.append(("Observation", block_msg))
                     # Intentionally do NOT set tool_executed_this_iter — counts as a stall.
+                    if trace.tools_used:
+                        force_synthesis = True
                 else:
                     # Execute the tool
                     t_act_start = time.time()
@@ -496,7 +502,7 @@ class ReActAgentLoop:
                 consecutive_no_tool = 0
             else:
                 consecutive_no_tool += 1
-                if consecutive_no_tool >= self.max_stall:
+                if consecutive_no_tool >= self.max_stall or force_synthesis:
                     logger.warning(
                         "ReAct stall detected: %d consecutive iterations without "
                         "a tool call — forcing final answer", consecutive_no_tool,

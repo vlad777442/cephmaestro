@@ -208,6 +208,20 @@ case "${ALIAS}" in
         )
         ;;
 
+    # ── GLM ───────────────────────────────────────────────────────────────────
+    glm47-flash)
+        MODEL_HF="QuantTrio/GLM-4.7-Flash-AWQ"
+        EXTRA_ARGS=(
+            --context-length 16384
+            --mem-fraction-static 0.88
+            --attention-backend triton
+            --sampling-backend pytorch
+            --disable-cuda-graph
+            --disable-piecewise-cuda-graph
+            --watchdog-timeout 1800
+        )
+        ;;
+
     # ── Llama ─────────────────────────────────────────────────────────────────
     llama33-70b)
         # 70B at AWQ 4-bit: ~37 GB weights. Tight but fits with 8k context.
