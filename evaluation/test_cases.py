@@ -1,5 +1,5 @@
 """
-Test cases for the HotStorage evaluation suite.
+Test cases for the CephMaestro evaluation suite.
 
 Provides structured test cases for three evaluation axes:
   A) ReAct vs Simple routing — complex vs single-step tasks

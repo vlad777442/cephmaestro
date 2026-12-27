@@ -268,7 +268,7 @@ def seeded_cluster_state(agent, state: Dict[str, Any]):
     """
     Monkey-patch the agent's cluster_manager so tools that sample cluster
     state see the fixture dict, not the live cluster. This keeps the
-    HotStorage ReAct workflow deterministic and avoids real Ceph CLI
+    ReAct workflow deterministic and avoids real Ceph CLI
     timeouts while evaluating synthetic anomaly cases.
 
     Restores patched attributes on exit. No-op if the agent does not

@@ -68,7 +68,7 @@ Detected: 0 critical, 1 warnings, 0 info
 - ✅ Action auth_list completed
 
 Data:
-"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity
+"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity
     - verify_fault ok   Auth caps confirmed for client.ceph_sre_fault
     - cleanup      ok   Deleted client.ceph_sre_fault
   [FAIL] fi_crush_rule: Fault campaign: unused temporary CRUSH rule

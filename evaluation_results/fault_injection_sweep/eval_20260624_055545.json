@@ -350,7 +350,7 @@
             "error": null,
             "skipped": false,
             "metadata": {
-              "auth": "[client.ceph_sre_fault]\n\tkey = AQDUbztqQUDqChAA1fCm+OWKW9wOsVhkwXHd1w==\n\tcaps mon = \"allow r\"\n\tcaps osd = \"allow r\""
+              "auth": "[client.ceph_sre_fault]\n\tkey = [REDACTED]\n\tcaps mon = \"allow r\"\n\tcaps osd = \"allow r\""
             }
           },
           {

@@ -66,7 +66,7 @@ Detected: 0 critical, 1 warnings, 0 info
 - ✅ Action auth_get_key completed
 
 Data:
-"{'entity': 'client.ceph_sre_fault', 'key': 'AQA/7UNq6OrGEhAAYBL2Kg9olPxrbGxoTi0O9w=='}"
+"{'entity': 'client.ceph_sre_fault', 'key': '[REDACTED]'}"
 - ✅ Action auth_list completed
 
 Data:

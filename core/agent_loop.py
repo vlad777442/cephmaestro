@@ -593,7 +593,7 @@ class ReActAgentLoop:
 
     @staticmethod
     def _forced_workflow_actions(query: str) -> Optional[List[tuple]]:
-        """Return short deterministic workflows for common HotStorage prompts."""
+        """Return short deterministic workflows for common Ceph prompts."""
         text = query.lower()
 
         if "safe rolling osd restart" in text or "restart all osds" in text:

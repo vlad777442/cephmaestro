@@ -3,7 +3,7 @@
 
 set -e
 
-echo "🚀 Setting up LLM Agent for Semantic Ceph Storage"
+echo "🚀 Setting up CephMaestro with Ollama"
 echo "=================================================="
 echo
 

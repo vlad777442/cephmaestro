@@ -1,5 +1,5 @@
 """
-Evaluation suite for the Ceph-SRE LLM Agent.
+Evaluation suite for the CephMaestro agent.
 
 Entry point:
   sudo venv/bin/python -m evaluation.runner --all

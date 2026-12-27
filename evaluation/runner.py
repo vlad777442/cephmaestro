@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Main runner for the Ceph-SRE evaluation suite.
+Main runner for the CephMaestro evaluation suite.
 
 Usage (from project root, as root for Ceph access):
 
@@ -17,8 +17,8 @@ Usage (from project root, as root for Ceph access):
   # Results go under evaluation_results/run_YYYYMMDD_HHMMSS/ by default.
   # Use --flat-output to write directly under --output.
 
-Hardware target: CloudLab node, NVIDIA P100 12 GB VRAM,
-                 Ollama llama3.1:8b-instruct-fp16.
+Paper setup: Jetstream node, NVIDIA A100 (40 GB VRAM),
+             local models served through SGLang.
 """
 
 from __future__ import annotations
@@ -324,7 +324,7 @@ def run_fault_injection(agent, osd_id: int, scenario_names, tracker):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Ceph-SRE HotStorage 2026 evaluation suite")
+        description="CephMaestro evaluation suite")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG),
                         help="Path to config.yaml")
     parser.add_argument("--output", default=str(OUTPUT_DIR),
@@ -406,7 +406,7 @@ def main():
     setup_logging(config)
 
     console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
-    console.print("[bold cyan]  Ceph-SRE  —  HotStorage 2026 Evaluation Suite[/bold cyan]")
+    console.print("[bold cyan]  CephMaestro  —  Evaluation Suite[/bold cyan]")
     console.print("[bold cyan]" + "=" * 60 + "[/bold cyan]")
     console.print(f"  Model:  {config.get('llm', {}).get('model', '?')}")
     console.print(f"  Shortcuts: {'disabled' if args.disable_shortcuts else 'enabled'}")

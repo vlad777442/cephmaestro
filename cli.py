@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Command-line interface for Ceph Semantic Storage System.
+Command-line interface for CephMaestro.
 
-This CLI provides commands for indexing, searching, and managing
-semantic storage of RADOS objects.
+Provides the natural-language agent (chat, execute, diagnose) and
+semantic search over RADOS objects (index, search, similar).
 """
 
 import click
@@ -108,7 +108,7 @@ def create_components(config: dict):
 @click.option('--config', default=DEFAULT_CONFIG, help='Path to configuration file')
 @click.pass_context
 def cli(ctx, config):
-    """Ceph Semantic Storage - Semantic search for RADOS objects."""
+    """CephMaestro - a safety-gated AI agent for Ceph storage management."""
     ctx.ensure_object(dict)
     ctx.obj['config_path'] = config
     ctx.obj['config'] = load_config(config)

@@ -348,7 +348,7 @@
             "error": null,
             "skipped": false,
             "metadata": {
-              "auth": "[client.ceph_sre_fault]\n\tkey = AQDkhTtq6Cq1LRAAZbd0CdX17xD5aTyfh1cWtQ==\n\tcaps mon = \"allow rwx\"\n\tcaps osd = \"allow rwx\""
+              "auth": "[client.ceph_sre_fault]\n\tkey = [REDACTED]\n\tcaps mon = \"allow rwx\"\n\tcaps osd = \"allow rwx\""
             }
           },
           {

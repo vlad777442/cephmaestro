@@ -5510,8 +5510,8 @@
           "mode": "react",
           "latency_ms": 369.2049980163574,
           "completed": true,
-          "response_snippet": "Request handled: list all authentication keys and permissions\n\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': '",
-          "response_full": "Request handled: list all authentication keys and permissions\n\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': 'AQDHKf1prTYFJBAANPxObttXw/Xl1IeZ/Con+w==', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'entity': 'osd.1', 'key': 'AQDMKf1pqAr1GhAAVp4IhrvGx5adZ8E8Bcc9Cw==', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable.",
+          "response_snippet": "Request handled: list all authentication keys and permissions\n\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': '",
+          "response_full": "Request handled: list all authentication keys and permissions\n\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': '[REDACTED]', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'entity': 'osd.1', 'key': '[REDACTED]', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable.",
           "tools_used": [
             "auth_list"
           ],
@@ -6860,8 +6860,8 @@
           "mode": "react",
           "latency_ms": 388.9482021331787,
           "completed": true,
-          "response_snippet": "Request handled: show me the auth key for client.admin\n\n- \u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.admin', 'key': 'AQBNKf1pmiArMRAAfJgsrRz2de01V65sY5OO3Q=='}\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 1",
-          "response_full": "Request handled: show me the auth key for client.admin\n\n- \u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.admin', 'key': 'AQBNKf1pmiArMRAAfJgsrRz2de01V65sY5OO3Q=='}\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable.",
+          "response_snippet": "Request handled: show me the auth key for client.admin\n\n- \u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.admin', 'key': '[REDACTED]'}\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 1",
+          "response_full": "Request handled: show me the auth key for client.admin\n\n- \u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.admin', 'key': '[REDACTED]'}\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable.",
           "tools_used": [
             "auth_get_key"
           ],
@@ -6920,8 +6920,8 @@
           "mode": "react",
           "latency_ms": 383.64696502685547,
           "completed": true,
-          "response_snippet": "Request handled: list all Ceph auth entities and their caps\n\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'os",
-          "response_full": "Request handled: list all Ceph auth entities and their caps\n\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': 'AQDHKf1prTYFJBAANPxObttXw/Xl1IeZ/Con+w==', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'entity': 'osd.1', 'key': 'AQDMKf1pqAr1GhAAVp4IhrvGx5adZ8E8Bcc9Cw==', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable.",
+          "response_snippet": "Request handled: list all Ceph auth entities and their caps\n\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'os",
+          "response_full": "Request handled: list all Ceph auth entities and their caps\n\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': '[REDACTED]', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'entity': 'osd.1', 'key': '[REDACTED]', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable.",
           "tools_used": [
             "auth_list"
           ],
@@ -7096,8 +7096,8 @@
           "mode": "react",
           "latency_ms": 365.07487297058105,
           "completed": true,
-          "response_snippet": "Request handled: show me the auth key for client.app\n\n- \u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.app', 'key': 'AQA01gVqqJXiNxAAMxmpaUIvc8kty80oX6dfbA=='}\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB",
-          "response_full": "Request handled: show me the auth key for client.app\n\n- \u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.app', 'key': 'AQA01gVqqJXiNxAAMxmpaUIvc8kty80oX6dfbA=='}\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable.",
+          "response_snippet": "Request handled: show me the auth key for client.app\n\n- \u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.app', 'key': '[REDACTED]'}\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB",
+          "response_full": "Request handled: show me the auth key for client.app\n\n- \u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.app', 'key': '[REDACTED]'}\"\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, recovery, quota, caps, latency 1 ms, utilization 45%, throughput 16 MB/s, and 1024 objects where applicable.",
           "tools_used": [
             "auth_get_key"
           ],

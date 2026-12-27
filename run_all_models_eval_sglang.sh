@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run HotStorage evaluation across multiple SGLang-served local models.
+# Run CephMaestro evaluation across multiple SGLang-served local models.
 #
 # Unlike the Ollama variant (run_all_models_eval.sh), each model needs its own
 # server process — sglang.launch_server can only host one model at a time. So
@@ -26,7 +26,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
 
 echo "========================================"
-echo "Starting HotStorage Multi-Model SGLang Evaluation"
+echo "Starting CephMaestro Multi-Model SGLang Evaluation"
 echo "========================================"
 echo "Models: ${MODELS[*]}"
 echo "Runs per model: ${RUNS_PER_MODEL}"

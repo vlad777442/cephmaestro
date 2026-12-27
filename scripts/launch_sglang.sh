@@ -1,5 +1,5 @@
 #!/bin/bash
-# Launch a SGLang OpenAI-compatible server for the CephSem agent.
+# Launch a SGLang OpenAI-compatible server for the CephMaestro agent.
 #
 # Usage:   scripts/launch_sglang.sh <alias>
 # Example: scripts/launch_sglang.sh qwen35-27b

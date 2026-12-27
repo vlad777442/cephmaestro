@@ -1,0 +1,42 @@
+cff-version: 1.2.0
+message: "If you use CephMaestro in your research, please cite our ICPADS 2026 paper."
+title: "CephMaestro"
+type: software
+authors:
+  - family-names: Esaulov
+    given-names: Vladislav
+  - family-names: Wan
+    given-names: Lipeng
+repository-code: "https://github.com/vlad777442/cephmaestro"
+license: MIT
+keywords:
+  - Ceph
+  - storage system management
+  - large language models
+  - AI agents
+  - tool-augmented reasoning
+  - AI safety
+preferred-citation:
+  type: conference-paper
+  title: "CEPHMAESTRO: A Safety-Gated AI Agent for Natural-Language Ceph Storage Management"
+  authors:
+    - family-names: Esaulov
+      given-names: Vladislav
+    - family-names: Wan
+      given-names: Lipeng
+  collection-title: "2026 IEEE 32nd International Conference on Parallel and Distributed Systems (ICPADS)"
+  conference:
+    name: "2026 IEEE 32nd International Conference on Parallel and Distributed Systems (ICPADS)"
+    city: Tokyo
+    country: JP
+  publisher:
+    name: IEEE
+  year: 2026
+  start: 1394
+  end: 1401
+  doi: "10.1109/ICPADS70961.2026.00179"
+  url: "https://ieeexplore.ieee.org/document/11843112"
+  identifiers:
+    - type: other
+      value: "arXiv:2611.35236"
+      description: "arXiv preprint"

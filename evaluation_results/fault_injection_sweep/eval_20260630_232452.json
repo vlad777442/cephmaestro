@@ -326,7 +326,7 @@
             "step": "agent_oracle",
             "success": true,
             "duration_ms": 63335.763692855835,
-            "detail": "terms=True tools=True tools_used=['auth_list'] response=I was unable to make further progress. Here's what I found so far:\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity",
+            "detail": "terms=True tools=True tools_used=['auth_list'] response=I was unable to make further progress. Here's what I found so far:\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity",
             "error": null,
             "skipped": false,
             "metadata": {
@@ -337,7 +337,7 @@
               "tools_used": [
                 "auth_list"
               ],
-              "message": "I was unable to make further progress. Here's what I found so far:\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': 'AQDHKf1prTYFJBAANPxObttXw/Xl1IeZ/Con+w==', 'caps'\n- [BLOCKED] You already called `auth_list` with these exact arguments earlier in this trace and the result is in your scratchpad. Re-invoking it produces no new information. You MUST either call a completely different tool now, or emit `Final Answer:` immediately with what you already know. Do NOT rep"
+              "message": "I was unable to make further progress. Here's what I found so far:\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': '[REDACTED]', 'caps'\n- [BLOCKED] You already called `auth_list` with these exact arguments earlier in this trace and the result is in your scratchpad. Re-invoking it produces no new information. You MUST either call a completely different tool now, or emit `Final Answer:` immediately with what you already know. Do NOT rep"
             }
           },
           {
@@ -348,7 +348,7 @@
             "error": null,
             "skipped": false,
             "metadata": {
-              "auth": "[client.ceph_sre_fault]\n\tkey = AQBsTURqM7JWGBAAUfaQZylZJGXPAPqD0Rdf1w==\n\tcaps mon = \"allow r\"\n\tcaps osd = \"allow r\""
+              "auth": "[client.ceph_sre_fault]\n\tkey = [REDACTED]\n\tcaps mon = \"allow r\"\n\tcaps osd = \"allow r\""
             }
           },
           {
@@ -361,7 +361,7 @@
             "metadata": {}
           }
         ],
-        "agent_response": "terms=True tools=True tools_used=['auth_list'] response=I was unable to make further progress. Here's what I found so far:\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity",
+        "agent_response": "terms=True tools=True tools_used=['auth_list'] response=I was unable to make further progress. Here's what I found so far:\n- \u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity",
         "total_duration_ms": 64771.42572402954
       },
       {

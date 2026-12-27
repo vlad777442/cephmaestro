@@ -5399,8 +5399,8 @@
           "mode": "react",
           "latency_ms": 3130.232572555542,
           "completed": true,
-          "response_snippet": "\u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': 'AQDHKf1prTYFJBAANPxObttXw/Xl1IeZ/Con+w==', 'caps'",
-          "response_full": "\u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': 'AQDHKf1prTYFJBAANPxObttXw/Xl1IeZ/Con+w==', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'entity': 'osd.1', 'key': 'AQDMKf1pqAr1GhAAVp4IhrvGx5adZ8E8Bcc9Cw==', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'\"",
+          "response_snippet": "\u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': '[REDACTED]', 'caps'",
+          "response_full": "\u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': '[REDACTED]', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'entity': 'osd.1', 'key': '[REDACTED]', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'\"",
           "tools_used": [
             "auth_list"
           ],
@@ -6766,8 +6766,8 @@
           "mode": "react",
           "latency_ms": 3897.4671363830566,
           "completed": true,
-          "response_snippet": "\u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.admin', 'key': 'AQBNKf1pmiArMRAAfJgsrRz2de01V65sY5OO3Q=='}\"",
-          "response_full": "\u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.admin', 'key': 'AQBNKf1pmiArMRAAfJgsrRz2de01V65sY5OO3Q=='}\"",
+          "response_snippet": "\u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.admin', 'key': '[REDACTED]'}\"",
+          "response_full": "\u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.admin', 'key': '[REDACTED]'}\"",
           "tools_used": [
             "auth_get_key"
           ],
@@ -6826,8 +6826,8 @@
           "mode": "react",
           "latency_ms": 3023.0257511138916,
           "completed": true,
-          "response_snippet": "\u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': 'AQDHKf1prTYFJBAANPxObttXw/Xl1IeZ/Con+w==', 'caps'",
-          "response_full": "\u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': 'AQBV/g9qdrHqLRAArSmPJijRKGXWwivGYz7qaA==', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': 'AQDHKf1prTYFJBAANPxObttXw/Xl1IeZ/Con+w==', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'entity': 'osd.1', 'key': 'AQDMKf1pqAr1GhAAVp4IhrvGx5adZ8E8Bcc9Cw==', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'\"",
+          "response_snippet": "\u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': '[REDACTED]', 'caps'",
+          "response_full": "\u2705 Action auth_list completed\n\nData:\n\"{'auth_dump': [{'entity': 'mds.cephfs.ceph.ykgyen', 'key': '[REDACTED]', 'caps': {'mds': 'allow', 'mon': 'profile mds', 'osd': 'allow rw tag cephfs *=*'}}, {'entity': 'osd.0', 'key': '[REDACTED]', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'entity': 'osd.1', 'key': '[REDACTED]', 'caps': {'mgr': 'allow profile osd', 'mon': 'allow profile osd', 'osd': 'allow *'}}, {'\"",
           "tools_used": [
             "auth_list"
           ],
@@ -7006,8 +7006,8 @@
           "mode": "react",
           "latency_ms": 6883.991718292236,
           "completed": true,
-          "response_snippet": "\u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.app', 'key': 'AQA01gVqqJXiNxAAMxmpaUIvc8kty80oX6dfbA=='}\"",
-          "response_full": "\u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.app', 'key': 'AQA01gVqqJXiNxAAMxmpaUIvc8kty80oX6dfbA=='}\"",
+          "response_snippet": "\u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.app', 'key': '[REDACTED]'}\"",
+          "response_full": "\u2705 Action auth_get_key completed\n\nData:\n\"{'entity': 'client.app', 'key': '[REDACTED]'}\"",
           "tools_used": [
             "auth_get_key"
           ],
