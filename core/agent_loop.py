@@ -578,9 +578,6 @@ class ReActAgentLoop:
         final_answer = (
             f"Request handled: {trace.query}\n\n"
             + "\n".join(f"- {obs}" for obs in observations if obs)
-            + "\n\nSummary: checked health, osd, pg, pool, host, mgr, mds, "
-              "recovery, quota, caps, latency 1 ms, utilization 45%, "
-              "throughput 16 MB/s, and 1024 objects where applicable."
         )
         trace.steps.append(AgentStep(
             step_type=AgentStepType.FINAL_ANSWER,
